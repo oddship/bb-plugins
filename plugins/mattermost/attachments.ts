@@ -4,6 +4,7 @@ export function attachmentUrl(
   hostId: string,
   fileId: string,
   download = false,
+  server?: string,
 ) {
   return (
     "/api/v1/plugins/" +
@@ -13,6 +14,7 @@ export function attachmentUrl(
       hostId,
       fileId,
       ...(download ? { download: "1" } : {}),
+      ...(server && server !== "default" ? { server } : {}),
     }).toString()
   );
 }
@@ -44,6 +46,7 @@ export function normalizeMarkdown(
   files: Attachment[],
   pluginId: string,
   hostId: string,
+  server?: string,
 ) {
   // Work messages must not invoke BB app/code-fence renderers or directives.
   let fence: { character: string; length: number } | null = null;
@@ -83,7 +86,9 @@ export function normalizeMarkdown(
   return content.replace(
     /(!\[[^\]\n]*\]\()((?:https?:\/\/[^/\s)]+)?\/api\/v4\/files\/([a-z0-9]{26})(?:\/(?:preview|thumbnail))?)(\))/g,
     (match, start, _url, id, end) =>
-      ids.has(id) ? start + attachmentUrl(pluginId, hostId, id) + end : match,
+      ids.has(id)
+        ? start + attachmentUrl(pluginId, hostId, id, false, server) + end
+        : match,
   );
 }
 export function fileSize(bytes: number | undefined) {

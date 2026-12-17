@@ -10,6 +10,7 @@ import {
   channelSchema,
   type Request,
 } from "./contract";
+import { serverEnv, type MattermostServer } from "./servers";
 export function commandArgs(raw: unknown): string[] {
   const r = requestSchema.parse(raw);
   switch (r.kind) {
@@ -29,7 +30,11 @@ export function commandArgs(raw: unknown): string[] {
       return ["thread", r.target, "--limit", String(r.limit ?? 100)];
   }
 }
-export async function runMm(args: string[], signal: AbortSignal) {
+export async function runMm(
+  args: string[],
+  signal: AbortSignal,
+  env?: Record<string, string>,
+) {
   const local = join(homedir(), ".local", "bin", "mm");
   const executable = await access(local).then(
     () => local,
@@ -39,7 +44,13 @@ export async function runMm(args: string[], signal: AbortSignal) {
     execFile(
       executable,
       args,
-      { signal, timeout: 25000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" },
+      {
+        signal,
+        timeout: 25000,
+        maxBuffer: 4 * 1024 * 1024,
+        encoding: "utf8",
+        ...(env ? { env: { ...process.env, ...env } } : {}),
+      },
       (error, stdout) => {
         if (error)
           reject(
@@ -52,8 +63,16 @@ export async function runMm(args: string[], signal: AbortSignal) {
     );
   });
 }
-export async function readMm(request: Request, signal: AbortSignal) {
-  const stdout = await runMm(commandArgs(request), signal);
+export async function readMm(
+  request: Request,
+  signal: AbortSignal,
+  server?: MattermostServer,
+) {
+  const stdout = await runMm(
+    commandArgs(request),
+    signal,
+    Object.keys(serverEnv(server)).length ? serverEnv(server) : undefined,
+  );
   let raw: unknown;
   try {
     raw = JSON.parse(stdout);

@@ -4,13 +4,18 @@ import {
   type Snapshot,
   type ReadResult,
 } from "./contract";
+import { DEFAULT_SERVER_ID, scope } from "./servers";
 
 export const MAX_AGE = 7 * 24 * 3600_000;
 export const ttl = (r: Request) =>
   r.kind === "channels" ? 600_000 : r.kind === "search" ? 120_000 : 60_000;
-export const cacheKey = (hostId: string, raw: Request) => {
+export const cacheKey = (
+  hostId: string,
+  raw: Request,
+  serverId: string = DEFAULT_SERVER_ID,
+) => {
   const { refresh, ...request } = raw;
-  return JSON.stringify([hostId, request]);
+  return JSON.stringify([scope(hostId, serverId), request]);
 };
 export interface CacheStore {
   get(key: string): Snapshot | undefined;
@@ -93,8 +98,9 @@ export class ReadCache {
     hostId: string,
     request: Request,
     run: () => Promise<Snapshot>,
+    serverId?: string,
   ): Promise<ReadResult> {
-    const key = cacheKey(hostId, request),
+    const key = cacheKey(hostId, request, serverId),
       cached = this.peek(key);
     const fresh =
       cached && this.now() - Date.parse(cached.fetchedAt) < ttl(request);

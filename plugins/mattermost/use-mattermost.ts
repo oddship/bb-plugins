@@ -4,13 +4,14 @@ import type { rpcContract, Request, ReadResult } from "./contract";
 
 // Session cache removes RPC roundtrips on back navigation; disk cache is server-owned.
 const snapshots = new Map<string, ReadResult>();
-const keyOf = (host: string, request: Request) =>
-  JSON.stringify([host, { ...request, refresh: undefined }]);
-export function useMattermost(request: Request | null) {
+const keyOf = (host: string, request: Request, server?: string) =>
+  JSON.stringify([host, { ...request, refresh: undefined }, server]);
+export function useMattermost(request: Request | null, server?: string) {
   const rpc = useRpc<typeof rpcContract>();
   const { values } = useSettings();
   const host = String(values?.hostId ?? "");
-  const key = request ? keyOf(host, request) : "";
+  const activeServer = server && server !== "default" ? server : undefined;
+  const key = request ? keyOf(host, request, activeServer) : "";
   const [state, setState] = useState<{
     key: string;
     result?: ReadResult;
@@ -30,7 +31,10 @@ export function useMattermost(request: Request | null) {
         pending: true,
       }));
       rpc
-        .call("read", { ...req, ...(force ? { refresh: true } : {}) })
+        .call("read", {
+          request: { ...req, ...(force ? { refresh: true } : {}) },
+          ...(activeServer ? { server: activeServer } : {}),
+        })
         .then((result) => {
           if (sequence.current !== current) return;
           snapshots.delete(key);
@@ -60,7 +64,7 @@ export function useMattermost(request: Request | null) {
           }));
         });
     },
-    [key, serialized, rpc],
+    [key, serialized, rpc, activeServer],
   );
   useEffect(() => {
     load();

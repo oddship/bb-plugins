@@ -13,14 +13,19 @@ import { Button } from "./components/ui/button";
 export function AttachmentView({
   file,
   postId,
+  server,
+  serverUrl,
 }: {
   file: Attachment;
   postId?: string;
+  server?: string;
+  serverUrl?: string;
 }) {
   const { values } = useSettings(),
     pluginId = experimental_usePluginId();
   const hostId = String(values?.hostId ?? "");
-  const serverUrl = String(values?.serverUrl ?? "").replace(/\/$/, "");
+  const baseUrl =
+    serverUrl ?? String(values?.serverUrl ?? "").replace(/\/$/, "");
   const tooLarge = (file.size ?? 0) > 64 * 1024 * 1024;
   const [failed, setFailed] = useState(false),
     [retry, setRetry] = useState(0);
@@ -29,9 +34,9 @@ export function AttachmentView({
   const [status, setStatus] = useState("");
   const kind = attachmentKind(file),
     name = file.name || "Attachment";
-  const base = attachmentUrl(pluginId, hostId, file.id);
+  const base = attachmentUrl(pluginId, hostId, file.id, false, server);
   const url = base + (retry ? "&retry=" + retry : "");
-  const downloadUrl = attachmentUrl(pluginId, hostId, file.id, true);
+  const downloadUrl = attachmentUrl(pluginId, hostId, file.id, true, server);
   return (
     <section
       className="space-y-2 overflow-hidden rounded-md border border-border p-2"
@@ -69,10 +74,10 @@ export function AttachmentView({
           </a>
         ) : null}
       </div>
-      {serverUrl && postId ? (
+      {baseUrl && postId ? (
         <UrlLink
           className="text-xs underline"
-          href={serverUrl + "/_redirect/pl/" + postId}
+          href={baseUrl + "/_redirect/pl/" + postId}
         >
           Open original message
         </UrlLink>
@@ -176,14 +181,24 @@ export function AttachmentView({
 export function AttachmentList({
   files,
   postId,
+  server,
+  serverUrl,
 }: {
   files: Attachment[];
   postId?: string;
+  server?: string;
+  serverUrl?: string;
 }) {
   return (
     <div className="space-y-2">
       {files.map((file) => (
-        <AttachmentView key={file.id} file={file} postId={postId} />
+        <AttachmentView
+          key={file.id}
+          file={file}
+          postId={postId}
+          server={server}
+          serverUrl={serverUrl}
+        />
       ))}
     </div>
   );
