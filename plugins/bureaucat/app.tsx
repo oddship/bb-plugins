@@ -1,15 +1,22 @@
 import { sections, WorkspaceSection } from "./Workspace.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import {
   definePluginApp,
+  experimental_useAppPanel,
+  type PluginMessageDirectiveProps,
   useRpc,
   useBbNavigate,
   useBbContext,
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract, Task, Request } from "./contract.js";
 import { TaskControls } from "./TaskControls.js";
-import { taskUrl, withoutUndefined, type TaskFilters } from "./model.js";
+import {
+  taskIdPattern,
+  taskUrl,
+  withoutUndefined,
+  type TaskFilters,
+} from "./model.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 const control =
@@ -17,7 +24,8 @@ const control =
 export function TasksPage({
   compact = false,
   board = false,
-}: { compact?: boolean; board?: boolean } = {}) {
+  initialTask = "",
+}: { compact?: boolean; board?: boolean; initialTask?: string } = {}) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const context = useBbContext();
@@ -41,6 +49,7 @@ export function TasksPage({
   const [tasks, setTasks] = useState<Task[]>([]);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(0);
+  const pendingTask = useRef(initialTask);
   const [selected, setSelected] = useState("");
   const [detail, setDetail] = useState<Task | null>(null);
   const [error, setError] = useState("");
@@ -102,12 +111,13 @@ export function TasksPage({
     };
   }, [rpc, connection?.hostId, projectPage, revision]);
   useEffect(() => {
+    if (!connection) return;
     setTasks([]);
-    setSelected("");
+    setSelected(pendingTask.current);
+    pendingTask.current = "";
     setDetail(null);
     setMode("");
     setNotice("");
-    if (!connection) return;
     let alive = true;
     setLoading(true);
     const request: Request = project
@@ -763,7 +773,13 @@ export function TasksPage({
     </div>
   );
 }
-function BureaucatWorkspace({ compact = false }: { compact?: boolean }) {
+function BureaucatWorkspace({
+  compact = false,
+  initialTask = "",
+}: {
+  compact?: boolean;
+  initialTask?: string;
+}) {
   const [section, setSection] = useState<string>("Tasks");
   return (
     <div className="min-w-0">
@@ -785,6 +801,7 @@ function BureaucatWorkspace({ compact = false }: { compact?: boolean }) {
       {section === "Tasks" || section === "Board" ? (
         <TasksPage
           key={section}
+          initialTask={section === "Tasks" ? initialTask : ""}
           compact={compact}
           board={section === "Board"}
         />
@@ -794,33 +811,63 @@ function BureaucatWorkspace({ compact = false }: { compact?: boolean }) {
     </div>
   );
 }
-function SidebarTasksPage() {
-  return <BureaucatWorkspace compact />;
+const tasksTab = {
+  context: { kind: "thread" },
+  availability: "action",
+  id: "tasks",
+} as const;
+
+function parseTask(value: unknown) {
+  return typeof value === "string" && taskIdPattern.test(value)
+    ? value.toUpperCase()
+    : "";
+}
+
+function TaskLink({ attributes, source }: PluginMessageDirectiveProps) {
+  const panel = experimental_useAppPanel();
+  const [declined, setDeclined] = useState(false);
+  const id = parseTask(attributes.id);
+  if (!id) return <code>{source}</code>;
+  return (
+    <>
+      <button
+        type="button"
+        className="font-medium text-primary underline underline-offset-2"
+        title="Open in the Bureaucat side panel"
+        onClick={() =>
+          setDeclined(!panel.openTab({ tab: tasksTab, params: id, title: id }))
+        }
+      >
+        {id}
+      </button>
+      {declined && (
+        <span role="status"> Open Bureaucat and enter {id} in Open task.</span>
+      )}
+    </>
+  );
+}
+
+function SidebarTasksPage({ params }: { params: unknown }) {
+  const id = parseTask(params);
+  return <BureaucatWorkspace key={id} compact initialTask={id} />;
 }
 function FullTasksPage() {
   return <BureaucatWorkspace />;
 }
 export default definePluginApp((app) => {
+  app.slots.messageDirective({ id: "bureaucat", component: TaskLink });
   app.slots.experimental_tab({
-    context: { kind: "thread" },
-    availability: "action",
-    id: "tasks",
+    ...tasksTab,
     title: "Bureaucat",
     icon: "ListTodo",
     component: SidebarTasksPage,
     layout: "flush",
-    run: async ({ openPanel }) => {
-      openPanel({ title: "Bureaucat" });
-    },
   });
   app.slots.experimental_newThreadPanelAction({
     id: "tasks",
     title: "Bureaucat",
     icon: "ListTodo",
     component: SidebarTasksPage,
-    run: async ({ openPanel }) => {
-      openPanel({ title: "Bureaucat" });
-    },
   });
   app.slots.navPanel({
     id: "tasks",

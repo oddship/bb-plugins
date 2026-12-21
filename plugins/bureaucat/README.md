@@ -4,6 +4,15 @@ Browse and manage Bureaucat tasks through the `bcat` CLI. Open **Bureaucat** in 
 navigation, in a thread's right-panel **New tab** menu, or from the new-thread
 composer's panel actions. The same workspace is available in navigation and thread panels.
 
+## Open a task from chat
+
+Click a Bureaucat task button in an assistant reply to open the task in the
+thread’s right panel. The task can belong to anyone. **Back to tasks** returns
+to the list. Plain task IDs and existing web links keep their usual behavior.
+
+To render a button, put `::bureaucat{id="DEV-123"}` on its own line in an
+assistant reply. The plugin reads the task when you click.
+
 ## Workspace
 
 The Bureaucat header switches between Tasks, Board, Pages, Cycles, Modules,
@@ -47,7 +56,7 @@ and send the draft to start work. No task updates or comments are posted automat
 
 ## Setup
 
-Requires BB >=0.47 and Plugin SDK >=0.6.79.
+Requires BB >=0.52 and Plugin SDK >=0.6.255.
 
 1. Run `npm ci --include=dev`, then `bb plugin build` in this directory.
 2. Install the plugin with `bb plugin install . --yes`.

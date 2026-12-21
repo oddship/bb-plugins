@@ -2,6 +2,11 @@
 name: bureaucat
 description: Browse and manage Bureaucat projects, boards, pages, cycles, modules, members, statistics, workflows and settings through the official CLI.
 ---
+In BB chat, use `::bureaucat{id="DEV-123"}` on its own line for each task you
+want the user to open. Substitute the actual task ID and omit backticks.
+This opens the task in the thread’s right panel. Use a web URL only when the
+user asks for one or needs a link to share outside BB.
+
 Use `bb bureaucat --help` and subcommand help for current flags.
 Read commands: `whoami`, `projects [--page N --q TEXT]`, `mytasks`,
 `tasks PROJECT`, `view PROJECT-123`. All accept `--json` and `--machine ID`.

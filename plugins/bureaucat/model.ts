@@ -1,4 +1,5 @@
 import type { Task } from "./contract.js";
+export const taskIdPattern = /^[A-Za-z][A-Za-z0-9_-]{0,49}-[1-9][0-9]*$/;
 export const priorities = ["None", "Low", "Medium", "High", "Urgent"];
 export const sorts = [
   "default",

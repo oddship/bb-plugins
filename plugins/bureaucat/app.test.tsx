@@ -21,9 +21,8 @@ Object.assign(globalThis, {
   MutationObserver: dom.window.MutationObserver,
   IS_REACT_ACT_ENVIRONMENT: true,
 });
-const { loadPluginApp, renderSlot } = await import(
-  "@get-bb/plugin-sdk/testing/app"
-);
+const { loadPluginApp, renderSlot } =
+  await import("@get-bb/plugin-sdk/testing/app");
 const { fireEvent, waitFor } = await import("@testing-library/react");
 const { act } = await import("react");
 const task = {
@@ -113,7 +112,7 @@ test("thread sidebar opens tasks and returns from details to its list", async ()
   assert.ok(app.newThreadPanelActions.some((t) => t.id === "tasks"));
   const slot = renderSlot(
     tab,
-    { threadId: "t1", params: {} },
+    { threadId: "t1", environment: null, params: {} },
     {
       rpc: {
         connection: () => ({
@@ -389,9 +388,7 @@ test("Bureaucat sections read project pages and require confirmation for changes
   );
   try {
     await act(async () => {
-      fireEvent.click(
-        await slot.findByRole("button", { name: "Pages" }),
-      );
+      fireEvent.click(await slot.findByRole("button", { name: "Pages" }));
     });
     await slot.findByRole("heading", { name: "Project handbook" });
     assert.equal(requests[0].operation, "list-pages");
@@ -420,5 +417,94 @@ test("Bureaucat sections read project pages and require confirmation for changes
     });
   } finally {
     slot.lifecycle.unmount();
+  }
+});
+
+test("chat task opens the requested detail outside the assigned list", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const directive = app.messageDirectives.find((d) => d.id === "bureaucat")!;
+  const props = {
+    attributes: { id: "dev-1" },
+    source: '::bureaucat{id="dev-1"}',
+    message: { id: "m1", threadId: "t1", turnId: null, projectId: null },
+    openWorkspaceFile: null,
+  };
+  const link = renderSlot(directive, props, {
+    experimental_panel: { openTab: () => true },
+  });
+  let params;
+  try {
+    assert.equal(link.experimental_panelCalls.length, 0);
+    fireEvent.click(link.getByRole("button", { name: "DEV-1" }));
+    const call = link.experimental_panelCalls[0];
+    assert.ok(call.method === "openTab");
+    assert.deepEqual(call.options.tab, {
+      id: "tasks",
+      context: { kind: "thread" },
+      availability: "action",
+    });
+    assert.equal(call.options.title, task.task_id);
+    params = call.options.params;
+    assert.equal(params, task.task_id);
+  } finally {
+    link.lifecycle.unmount();
+  }
+  const tab = app.tabs.find(
+    (
+      t,
+    ): t is Extract<
+      typeof t,
+      { context: { kind: "thread" }; availability: "action" }
+    > =>
+      t.id === "tasks" &&
+      t.context.kind === "thread" &&
+      t.availability === "action",
+  )!;
+  const requests: unknown[] = [];
+  const page = renderSlot(
+    tab,
+    { threadId: "t1", environment: null, params },
+    {
+      rpc: {
+        connection: () => ({
+          hostId: "m1",
+          url: "https://tasks.example.com",
+          username: "alice",
+        }),
+        execute: ({ request }: any) => {
+          if (request.action === "projects")
+            return { projects: [], total_pages: 0 };
+          if (request.action === "mytasks")
+            return { tasks: [], total: 0, total_pages: 0 };
+          requests.push(request);
+          return task;
+        },
+      },
+    },
+  );
+  try {
+    await page.findByText("Task description");
+    fireEvent.click(page.getByRole("button", { name: "Back to tasks" }));
+    await page.findByRole("region", { name: "Tasks" });
+    assert.deepEqual(requests, [{ action: "task", id: "DEV-1" }]);
+  } finally {
+    page.lifecycle.unmount();
+  }
+  for (const id of ["DEV-0", "https://example.com", "DEV-1"]) {
+    const slot = renderSlot(
+      directive,
+      { ...props, attributes: { id }, source: id },
+      {},
+    );
+    try {
+      if (id === "DEV-1") {
+        fireEvent.click(slot.getByRole("button"));
+        assert.match(slot.getByRole("status").textContent ?? "", /Open task/);
+      } else {
+        assert.equal(slot.queryByRole("button"), null);
+      }
+    } finally {
+      slot.lifecycle.unmount();
+    }
   }
 });
