@@ -1,3 +1,4 @@
+import { ProjectPicker } from "./ProjectPicker.js";
 import { sections, WorkspaceSection } from "./Workspace.js";
 import { useEffect, useRef, useState } from "react";
 import { Conversation, TaskSummary, Identifiers } from "./TaskDetail.js";
@@ -10,6 +11,7 @@ import {
   useBbContext,
 } from "@get-bb/plugin-sdk/app";
 import type { rpcContract, Task, Request } from "./contract.js";
+import { TaskRow } from "./TaskRow.js";
 import { TaskControls } from "./TaskControls.js";
 import {
   taskIdPattern,
@@ -254,29 +256,14 @@ export function TasksPage({
     >
       <main
         className={
-          "mx-auto space-y-5 p-4 " + (focused ? "max-w-3xl" : "max-w-6xl")
+          "mx-auto space-y-4 p-4 " +
+          (focused ? "max-w-3xl" : "@container max-w-6xl")
         }
       >
-        {!focused && (
-          <header className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-semibold">
-                {board ? "Board" : "Tasks"}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {connection
-                  ? `${new URL(connection.url).host} · @${connection.username}`
-                  : "Bureaucat"}
-              </p>
-            </div>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setRevision((n) => n + 1)}
-            >
-              Refresh
-            </Button>
-          </header>
+        {!connection && (
+          <Button variant="outline" onClick={() => setRevision((n) => n + 1)}>
+            Refresh
+          </Button>
         )}
         {!focused && error && (
           <p
@@ -297,38 +284,55 @@ export function TasksPage({
           <>
             {!focused && (
               <>
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="text-sm">
-                    Project{" "}
-                    <select
-                      style={{ maxWidth: "100%" }}
-                      aria-label="Project"
-                      className={control}
-                      value={project}
-                      disabled={busy}
-                      onChange={(e) => {
-                        setProject(e.target.value);
-                        setPage(1);
-                        setFilters({});
-                      }}
-                    >
-                      <option value="">My assigned tasks</option>
-                      {projects.map((p) => (
-                        <option key={p.project_key} value={p.project_key}>
-                          {p.project_key} · {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {projectMore && (
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => setProjectPage((n) => n + 1)}
-                    >
-                      More projects
-                    </Button>
+                <header className="flex flex-wrap items-center gap-2">
+                  <h1 className="sr-only">{board ? "Board" : "Tasks"}</h1>
+                  <ProjectPicker
+                    assigned
+                    projects={projects}
+                    project={project}
+                    disabled={busy}
+                    onMore={
+                      projectMore
+                        ? () => setProjectPage((n) => n + 1)
+                        : undefined
+                    }
+                    onChange={(key) => {
+                      setProject(key);
+                      setPage(1);
+                      setFilters({});
+                    }}
+                    className="h-9 min-w-0 max-w-[calc(100%-5.5rem)] cursor-pointer truncate rounded-md bg-background pr-1 text-lg font-semibold tracking-tight"
+                  />
+                  {!loading && (
+                    <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium tabular-nums">
+                      {total}
+                    </span>
                   )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Refresh"
+                    className="ml-auto px-2"
+                    disabled={busy || loading}
+                    onClick={() => setRevision((n) => n + 1)}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      aria-hidden
+                    >
+                      <title>
+                        {new URL(connection.url).host +
+                          " · @" +
+                          connection.username}
+                      </title>
+                      <path d="M21 4v6h-6M3 20v-6h6M21 10a9 9 0 0 0-17-2M3 14a9 9 0 0 0 17 2" />
+                    </svg>
+                  </Button>
                   {project && (
                     <Button
                       disabled={busy}
@@ -347,7 +351,7 @@ export function TasksPage({
                       New task
                     </Button>
                   )}
-                </div>
+                </header>
                 <TaskControls
                   project={project}
                   filters={filters}
@@ -366,16 +370,12 @@ export function TasksPage({
                     setMode("");
                   }}
                 />
-                <section
-                  aria-label="Tasks"
-                  className="rounded-lg border border-border"
-                >
-                  <p className="border-b border-border p-3 text-sm">
-                    {project || "Assigned to me"} · {total} tasks · Page {page}
-                    {board
-                      ? " · Board shows this page; use filters and pagination for more tasks."
-                      : ""}
-                  </p>
+                <section aria-label="Tasks" className="border-t border-border">
+                  {board && (
+                    <p className="py-3 text-xs text-muted-foreground">
+                      Grouped by state on this page
+                    </p>
+                  )}
                   {loading ? (
                     <p role="status" className="p-5">
                       Loading tasks…
@@ -385,7 +385,7 @@ export function TasksPage({
                       No tasks found.
                     </p>
                   ) : board ? (
-                    <div className="flex gap-3 overflow-x-auto p-3">
+                    <div className="flex gap-3 overflow-x-auto pb-3">
                       {Array.from(new Set(tasks.map((t) => t.state_name))).map(
                         (state) => {
                           const rows = tasks.filter(
@@ -394,33 +394,19 @@ export function TasksPage({
                           return (
                             <section
                               key={state}
-                              className="min-w-56 flex-1 rounded border border-border"
+                              className="min-w-[min(17rem,95%)] flex-1 space-y-2 rounded-xl bg-muted/50 p-2"
                             >
-                              <h2 className="p-3 font-medium">
+                              <h2 className="px-1 py-2 text-sm font-semibold">
                                 {state} · {rows.length}
                               </h2>
                               {rows.map((t) => (
-                                <button
+                                <TaskRow
+                                  board
                                   key={t.task_id}
+                                  task={t}
                                   disabled={busy}
-                                  aria-pressed={selected === t.task_id}
-                                  className={
-                                    "block w-full border-b border-border p-4 text-left hover:bg-muted " +
-                                    (selected === t.task_id ? "bg-muted" : "")
-                                  }
-                                  onClick={() => setSelected(t.task_id)}
-                                >
-                                  <p className="text-sm font-medium">
-                                    {t.title}
-                                  </p>
-                                  <p className="mt-1 text-xs text-muted-foreground">
-                                    {t.task_id} · {t.state_name} · Priority{" "}
-                                    {t.priority}
-                                    {t.assignees?.length
-                                      ? ` · ${t.assignees.map((a) => "@" + a.username).join(", ")}`
-                                      : ""}
-                                  </p>
-                                </button>
+                                  onOpen={setSelected}
+                                />
                               ))}
                             </section>
                           );
@@ -429,36 +415,29 @@ export function TasksPage({
                     </div>
                   ) : (
                     tasks.map((t) => (
-                      <button
+                      <TaskRow
                         key={t.task_id}
+                        task={t}
                         disabled={busy}
-                        aria-pressed={selected === t.task_id}
-                        className={
-                          "block w-full border-b border-border p-4 text-left hover:bg-muted " +
-                          (selected === t.task_id ? "bg-muted" : "")
-                        }
-                        onClick={() => setSelected(t.task_id)}
-                      >
-                        <p className="text-sm font-medium">{t.title}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {t.task_id} · {t.state_name} · Priority {t.priority}
-                          {t.assignees?.length
-                            ? ` · ${t.assignees.map((a) => "@" + a.username).join(", ")}`
-                            : ""}
-                        </p>
-                      </button>
+                        onOpen={setSelected}
+                      />
                     ))
                   )}
-                  <div className="flex justify-between p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 py-3">
                     <Button
                       variant="outline"
+                      size="sm"
                       disabled={busy || loading || page === 1}
                       onClick={() => setPage((n) => n - 1)}
                     >
                       Previous
                     </Button>
+                    <span className="text-xs text-muted-foreground">
+                      Page {page} of {Math.max(1, pages)}
+                    </span>
                     <Button
                       variant="outline"
+                      size="sm"
                       disabled={busy || loading || page >= pages}
                       onClick={() => setPage((n) => n + 1)}
                     >
@@ -736,22 +715,44 @@ function BureaucatWorkspace({ initialTask = "" }: { initialTask?: string }) {
   const [section, setSection] = useState<string>("Tasks");
   return (
     <div
-      className="h-full min-w-0 overflow-auto [&:has([data-task-focus=true])>header]:hidden"
+      className="@container h-full min-w-0 overflow-auto [&:has([data-task-focus=true])>header]:hidden"
       ref={workspace}
     >
-      <header className="border-b border-border p-3">
-        <h2 className="mb-2 font-semibold">Bureaucat</h2>
-        <nav aria-label="Bureaucat sections" className="flex flex-wrap gap-2">
-          {sections.map((name) => (
-            <Button
+      <header className="border-b border-border">
+        <nav
+          aria-label="Bureaucat sections"
+          className="mx-auto flex max-w-6xl items-center gap-1 overflow-x-auto px-3"
+        >
+          {sections.map((name, i) => (
+            <button
+              type="button"
               key={name}
-              variant={section === name ? "default" : "outline"}
+              className={
+                "cursor-pointer border-b-2 px-2 py-3 text-sm font-medium hover:text-foreground " +
+                (i >= 3 ? "hidden @5xl:block " : "") +
+                (section === name
+                  ? "border-foreground text-foreground"
+                  : "border-transparent text-muted-foreground")
+              }
               aria-pressed={section === name}
               onClick={() => setSection(name)}
             >
               {name}
-            </Button>
+            </button>
           ))}
+          <select
+            aria-label="Other sections"
+            className="ml-auto min-w-0 max-w-32 truncate bg-background text-sm @5xl:hidden"
+            value={sections.slice(3).some((n) => n === section) ? section : ""}
+            onChange={(e) => setSection(e.target.value)}
+          >
+            <option value="" disabled>
+              More
+            </option>
+            {sections.slice(3).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
         </nav>
       </header>
       {section === "Tasks" || section === "Board" ? (
@@ -762,7 +763,11 @@ function BureaucatWorkspace({ initialTask = "" }: { initialTask?: string }) {
           board={section === "Board"}
         />
       ) : (
-        <WorkspaceSection key={section} section={section} />
+        <WorkspaceSection
+          key={section}
+          section={section}
+          workspace={workspace}
+        />
       )}
     </div>
   );
@@ -797,7 +802,10 @@ function TaskLink({ attributes, source }: PluginMessageDirectiveProps) {
         {id}
       </button>
       {declined && (
-        <span role="status"> Open Bureaucat and enter {id} in Open task.</span>
+        <span role="status">
+          {" "}
+          Enter {id} in Bureaucat search and choose Open task.
+        </span>
       )}
     </>
   );

@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { RichText } from "./RichText.js";
+import { ProjectPicker } from "./ProjectPicker.js";
+import { PageList, PageReader, pageSchema, type Page } from "./Pages.js";
+import { useEffect, useState, useRef, useLayoutEffect } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./contract.js";
 import { operations } from "./operations.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 const control =
-  "rounded-md border border-border bg-background px-3 py-2 text-sm";
+  "min-w-0 max-w-full rounded-md border border-border bg-background px-3 py-2 text-sm";
 export const sections = [
   "Tasks",
   "Board",
@@ -98,7 +101,11 @@ export function RecordView({
             {label(k)}
           </dt>
           <dd>
-            <RecordView value={v} depth={depth + 1} />
+            {k === "content" && typeof v === "string" ? (
+              <RichText content={v} />
+            ) : (
+              <RecordView value={v} depth={depth + 1} />
+            )}
           </dd>
         </div>
       ))}
@@ -163,7 +170,26 @@ function StatsView({ data }: { data: Record<string, any> }) {
     </div>
   );
 }
-export function WorkspaceSection({ section }: { section: string }) {
+export function WorkspaceSection({
+  section,
+  workspace,
+}: {
+  section: string;
+  workspace: React.RefObject<HTMLDivElement | null>;
+}) {
+  const [reader, setReader] = useState<Page | null>(null);
+  const savedScroll = useRef(0);
+  useLayoutEffect(() => {
+    if (workspace.current)
+      workspace.current.scrollTop = reader ? 0 : savedScroll.current;
+  }, [reader, workspace]);
+  function openPage(value: unknown) {
+    const result = pageSchema.safeParse(value);
+    if (!result.success)
+      throw new Error("Couldn’t read the page. Try refreshing.");
+    savedScroll.current = workspace.current?.scrollTop ?? 0;
+    setReader(result.data);
+  }
   const rpc = useRpc<typeof rpcContract>();
   const [connection, setConnection] = useState<{
     hostId: string;
@@ -299,7 +325,8 @@ export function WorkspaceSection({ section }: { section: string }) {
         hostId: connection.hostId,
         request: { operation, params, confirm: confirmed },
       });
-      setData(result.data);
+      if (operation === "get-page") openPage(result.data);
+      else setData(result.data);
       setConfirmed(false);
       if (op.write)
         setNotice(
@@ -327,7 +354,8 @@ export function WorkspaceSection({ section }: { section: string }) {
           confirm: false,
         },
       });
-      setData(result.data);
+      if (operation === "get-page") openPage(result.data);
+      else setData(result.data);
     } catch (e) {
       report(e);
     } finally {
@@ -351,14 +379,27 @@ export function WorkspaceSection({ section }: { section: string }) {
           : null
       : null;
   const tab = section === "Workflows" ? "workflow" : section.toLowerCase();
+  const projectUrl = connection
+    ? `${connection.url}/projects/${encodeURIComponent(project)}?tab=${tab}`
+    : "";
+  if (reader)
+    return (
+      <PageReader
+        page={reader}
+        project={project}
+        url={projectUrl}
+        onBack={() => setReader(null)}
+      />
+    );
+  const listingPages = operation === "list-pages";
   return (
-    <section className="space-y-5 p-5">
+    <section className="mx-auto max-w-6xl space-y-4 p-4 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold">{section}</h1>
         {connection && project && (
           <a
-            className="text-sm underline"
-            href={`${connection.url}/projects/${encodeURIComponent(project)}?tab=${tab}`}
+            className="ml-auto text-sm text-muted-foreground hover:underline"
+            href={projectUrl}
             target="_blank"
             rel="noreferrer"
           >
@@ -366,36 +407,29 @@ export function WorkspaceSection({ section }: { section: string }) {
           </a>
         )}
       </div>
-      <div className="flex flex-wrap gap-3">
-        <label className="grid gap-1 text-sm">
-          Project
-          <select
-            aria-label="Project"
-            className={control}
+      <div
+        className={
+          listingPages
+            ? "grid grid-cols-[1fr_min(42%,13rem)] items-end gap-2"
+            : "flex flex-wrap items-end gap-2"
+        }
+      >
+        <label className="grid min-w-0 flex-auto gap-1 text-sm">
+          <span className={listingPages ? "sr-only" : ""}>Project</span>
+          <ProjectPicker
+            projects={projects}
+            project={project}
             disabled={busy}
-            value={project}
-            onChange={(e) => setProject(e.target.value)}
-          >
-            <option value="">Select a project</option>
-            {projects.map((p) => (
-              <option key={p.project_key} value={p.project_key}>
-                {p.project_key} · {p.name}
-              </option>
-            ))}
-          </select>
+            onChange={setProject}
+            onMore={more ? () => setProjectPage((p) => p + 1) : undefined}
+            className={control + " truncate"}
+          />
         </label>
-        {more && (
-          <Button
-            variant="outline"
-            onClick={() => setProjectPage((p) => p + 1)}
-          >
-            More projects
-          </Button>
-        )}
-        <label className="grid gap-1 text-sm">
-          Operation
+        <label className="grid min-w-0 max-w-full gap-1 text-sm">
+          <span className={listingPages ? "sr-only" : ""}>Operation</span>
           <select
-            className={control}
+            aria-label="Operation"
+            className={control + " truncate"}
             disabled={busy}
             value={operation}
             onChange={(e) => setOperation(e.target.value)}
@@ -411,163 +445,208 @@ export function WorkspaceSection({ section }: { section: string }) {
           </select>
         </label>
       </div>
-      <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-        {op.description}
-      </p>
-      <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <div
-          className="grid gap-3"
-          style={{
-            gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,18rem),1fr))",
+      {listingPages ? (
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
           }}
         >
-          {op.params
-            .filter((p) => p.name !== "project_key")
-            .map((p) => (
-              <label key={p.name} className="grid gap-1 text-sm">
-                {label(p.name)}
-                {p.required ? " *" : ""}
-                {("enum" in p && p.enum) || p.type === "boolean" ? (
-                  <select
-                    className={control}
-                    required={p.required}
-                    value={values[p.name] ?? ""}
-                    onChange={(e) =>
-                      setValues((v) => ({ ...v, [p.name]: e.target.value }))
-                    }
+          <Input
+            type="search"
+            aria-label="Search pages"
+            placeholder="Search pages"
+            maxLength={200}
+            value={values.q ?? ""}
+            className="min-w-0 text-sm"
+            onChange={(e) => setValues({ q: e.target.value })}
+          />
+          <Button variant="outline" disabled={!project || busy}>
+            {values.q ? "Search" : "Refresh"}
+          </Button>
+        </form>
+      ) : (
+        <>
+          <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+            {op.description}
+          </p>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <div
+              className="grid gap-3"
+              style={{
+                gridTemplateColumns:
+                  "repeat(auto-fit,minmax(min(100%,18rem),1fr))",
+              }}
+            >
+              {op.params
+                .filter((p) => p.name !== "project_key")
+                .map((p) => (
+                  <label
+                    key={p.name}
+                    className="grid min-w-0 max-w-full gap-1 text-sm"
                   >
-                    <option value="">Use default</option>
-                    {(p.type === "boolean"
-                      ? ["true", "false"]
-                      : (("enum" in p ? p.enum : []) ?? [])
-                    ).map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                ) : ["content", "description"].includes(p.name) ||
-                  p.type.startsWith("object") ? (
-                  <textarea
-                    className={control + " min-h-28"}
-                    maxLength={24000}
-                    required={p.required}
-                    value={values[p.name] ?? ""}
-                    onChange={(e) =>
-                      setValues((v) => ({ ...v, [p.name]: e.target.value }))
-                    }
-                  />
-                ) : (
-                  <Input
-                    type={p.type === "integer" ? "number" : "text"}
-                    required={p.required}
-                    maxLength={24000}
-                    value={values[p.name] ?? ""}
-                    onChange={(e) =>
-                      setValues((v) => ({ ...v, [p.name]: e.target.value }))
-                    }
-                  />
-                )}
-                <span className="text-xs text-muted-foreground">
-                  {p.description}
-                  {p.type.endsWith("[]") && p.type !== "object[]"
-                    ? " Separate values with commas."
-                    : ""}
-                  {p.type.startsWith("object") ? " Enter JSON." : ""}
-                </span>
+                    {label(p.name)}
+                    {p.required ? " *" : ""}
+                    {("enum" in p && p.enum) || p.type === "boolean" ? (
+                      <select
+                        className={control}
+                        required={p.required}
+                        value={values[p.name] ?? ""}
+                        onChange={(e) =>
+                          setValues((v) => ({ ...v, [p.name]: e.target.value }))
+                        }
+                      >
+                        <option value="">Use default</option>
+                        {(p.type === "boolean"
+                          ? ["true", "false"]
+                          : (("enum" in p ? p.enum : []) ?? [])
+                        ).map((v) => (
+                          <option key={v} value={v}>
+                            {v}
+                          </option>
+                        ))}
+                      </select>
+                    ) : ["content", "description"].includes(p.name) ||
+                      p.type.startsWith("object") ? (
+                      <textarea
+                        className={control + " min-h-28"}
+                        maxLength={24000}
+                        required={p.required}
+                        value={values[p.name] ?? ""}
+                        onChange={(e) =>
+                          setValues((v) => ({ ...v, [p.name]: e.target.value }))
+                        }
+                      />
+                    ) : (
+                      <Input
+                        type={p.type === "integer" ? "number" : "text"}
+                        required={p.required}
+                        maxLength={24000}
+                        value={values[p.name] ?? ""}
+                        onChange={(e) =>
+                          setValues((v) => ({ ...v, [p.name]: e.target.value }))
+                        }
+                      />
+                    )}
+                    <span className="text-xs text-muted-foreground">
+                      {p.description}
+                      {p.type.endsWith("[]") && p.type !== "object[]"
+                        ? " Separate values with commas."
+                        : ""}
+                      {p.type.startsWith("object") ? " Enter JSON." : ""}
+                    </span>
+                  </label>
+                ))}
+            </div>
+            {op.write && (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                />
+                Apply {op.title.toLowerCase()} to {project}.{" "}
+                {operation.startsWith("delete-") ||
+                operation.startsWith("remove-")
+                  ? "This removes existing data."
+                  : ""}
               </label>
-            ))}
-        </div>
-        {op.write && (
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              onChange={(e) => setConfirmed(e.target.checked)}
-            />
-            Apply {op.title.toLowerCase()} to {project}.{" "}
-            {operation.startsWith("delete-") || operation.startsWith("remove-")
-              ? "This removes existing data."
-              : ""}
-          </label>
-        )}
-        <Button
-          disabled={
-            busy || (!project && requiresProject) || (op.write && !confirmed)
-          }
-        >
-          {busy ? "Loading…" : op.write ? "Apply change" : "Refresh / read"}
-        </Button>
-      </form>
+            )}
+            <Button
+              disabled={
+                busy ||
+                (!project && requiresProject) ||
+                (op.write && !confirmed)
+              }
+            >
+              {busy ? "Loading…" : op.write ? "Apply change" : "Refresh / read"}
+            </Button>
+          </form>
+        </>
+      )}
+      {busy && listingPages && data === undefined && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading…
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-destructive">
           {error}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      {data !== undefined && (
-        <div className="rounded-lg border border-border p-4">
-          {operation === "get-project-stats" &&
-          data &&
-          typeof data === "object" &&
-          !Array.isArray(data) ? (
-            <StatsView data={data as Record<string, any>} />
-          ) : Array.isArray(collection) ? (
-            <div className="space-y-3">
-              {collection.length === 0 ? (
-                <p>No records found.</p>
-              ) : (
-                collection.map((row: any, i: number) => (
-                  <article
-                    key={row.id ?? i}
-                    className="space-y-2 rounded border border-border p-4"
-                  >
-                    <h2 className="font-medium">{row.title ?? row.name}</h2>
-                    {row.status && (
-                      <p className="text-sm">{label(row.status)}</p>
-                    )}
-                    {row.start_date && (
-                      <p className="text-sm">
-                        {row.start_date} to {row.end_date}
-                      </p>
-                    )}
-                    {typeof row.total_tasks === "number" && (
-                      <p className="text-sm">
-                        {row.completed_tasks ?? 0} of {row.total_tasks} tasks
-                        completed
-                      </p>
-                    )}
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() =>
-                        void readRecord(resource[2], {
-                          [resource[1]]: row[resource[1]] ?? row.id,
-                        })
-                      }
+      {listingPages && data !== undefined ? (
+        <PageList
+          rows={collection ?? []}
+          busy={busy}
+          onOpen={(page_number) => void readRecord("get-page", { page_number })}
+        />
+      ) : (
+        data !== undefined && (
+          <div className="rounded-lg border border-border p-4">
+            {operation === "get-project-stats" &&
+            data &&
+            typeof data === "object" &&
+            !Array.isArray(data) ? (
+              <StatsView data={data as Record<string, any>} />
+            ) : Array.isArray(collection) ? (
+              <div className="space-y-3">
+                {collection.length === 0 ? (
+                  <p>No records found.</p>
+                ) : (
+                  collection.map((row: any, i: number) => (
+                    <article
+                      key={row.id ?? i}
+                      className="space-y-2 rounded border border-border p-4"
                     >
-                      Read details
-                    </Button>
-                    <details>
-                      <summary className="cursor-pointer text-sm">
-                        Record information
-                      </summary>
-                      <RecordView value={row} />
-                    </details>
-                  </article>
-                ))
-              )}
-            </div>
-          ) : (
-            <RecordView value={data} />
-          )}
-        </div>
+                      <h2 className="font-medium">{row.title ?? row.name}</h2>
+                      {row.status && (
+                        <p className="text-sm">{label(row.status)}</p>
+                      )}
+                      {row.start_date && (
+                        <p className="text-sm">
+                          {row.start_date} to {row.end_date}
+                        </p>
+                      )}
+                      {typeof row.total_tasks === "number" && (
+                        <p className="text-sm">
+                          {row.completed_tasks ?? 0} of {row.total_tasks} tasks
+                          completed
+                        </p>
+                      )}
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() =>
+                          void readRecord(resource[2], {
+                            [resource[1]]: row[resource[1]] ?? row.id,
+                          })
+                        }
+                      >
+                        Read details
+                      </Button>
+                      <details>
+                        <summary className="cursor-pointer text-sm">
+                          Record information
+                        </summary>
+                        <RecordView value={row} />
+                      </details>
+                    </article>
+                  ))
+                )}
+              </div>
+            ) : (
+              <RecordView value={data} />
+            )}
+          </div>
+        )
       )}
     </section>
   );

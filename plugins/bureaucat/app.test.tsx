@@ -188,6 +188,11 @@ test("filter and sort controls send complete requests and reset pagination", asy
       assert.ok(reads.some((r) => r.action === "mytasks" && r.page === 2)),
     );
     await act(async () => {
+      fireEvent.click(
+        slot.getByRole("button", { name: "Filters and sorting" }),
+      );
+    });
+    await act(async () => {
       fireEvent.change(slot.getByLabelText("Filter priority"), {
         target: { value: "0" },
       });
@@ -380,7 +385,15 @@ test("Bureaucat sections read project pages and require confirmation for changes
             data:
               i.request.operation === "list-pages"
                 ? { pages: [{ page_number: 1, title: "Project handbook" }] }
-                : { title: "Created page" },
+                : i.request.operation === "get-page"
+                  ? {
+                      page_number: 1,
+                      title: "Project handbook",
+                      creator_username: "maya",
+                      content:
+                        '<h2>Labels</h2><table><tbody><tr><th>Scope</th></tr><tr><td><code>area/reports</code></td></tr></tbody></table><a href="https://example.com/docs">Guide</a><a href="javascript:bad()">Bad</a><script>bad()</script>',
+                    }
+                  : { title: "Created page" },
           };
         },
       },
@@ -390,8 +403,31 @@ test("Bureaucat sections read project pages and require confirmation for changes
     await act(async () => {
       fireEvent.click(await slot.findByRole("button", { name: "Pages" }));
     });
-    await slot.findByRole("heading", { name: "Project handbook" });
+    await slot.findByRole("heading", { name: /Project handbook/ });
     assert.equal(requests[0].operation, "list-pages");
+    fireEvent.change(slot.getByLabelText("Search pages"), {
+      target: { value: "handbook" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Search" }));
+    fireEvent.click(
+      await slot.findByRole("button", { name: /Project handbook/ }),
+    );
+    await slot.findByRole("heading", { name: "Labels" });
+    assert.deepEqual(requests.at(-1), {
+      operation: "get-page",
+      params: { project_key: "DEV", page_number: 1 },
+      confirm: false,
+    });
+    assert.equal(slot.getByRole("cell").textContent, "area/reports");
+    assert.equal(slot.getByText("Guide").getAttribute("target"), "_blank");
+    assert.equal(slot.getByText("Bad").getAttribute("href"), null);
+    assert.equal(slot.container.querySelector("script"), null);
+    assert.equal(slot.queryByLabelText("Operation"), null);
+    fireEvent.click(slot.getByRole("button", { name: "Back to pages" }));
+    assert.equal(
+      (slot.getByLabelText("Search pages") as HTMLInputElement).value,
+      "handbook",
+    );
     await act(async () => {
       fireEvent.change(slot.getByLabelText("Operation"), {
         target: { value: "create-page" },
@@ -679,6 +715,103 @@ test("a late response after switching tasks cannot replace the empty conversatio
     );
     assert.equal(slot.queryByText("stale comment"), null);
     assert.ok(slot.getByText("No comments yet."));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+test("search opens a task by ID and the board returns to its grouped rows", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection: () => ({
+          hostId: "m1",
+          url: "https://tasks.example.com",
+          username: "alice",
+        }),
+        execute: ({ request: r }: any) =>
+          r.action === "projects"
+            ? { projects: [] }
+            : r.action === "task"
+              ? { ...task, task_id: r.id }
+              : { tasks: [{ ...task, priority: 4 }], total: 1, total_pages: 1 },
+        api: () => ({ data: [] }),
+      },
+    },
+  );
+  try {
+    await slot.findByText("Urgent");
+    assert.equal(slot.queryByLabelText("Filter priority"), null);
+    fireEvent.change(slot.getByLabelText("Search tasks"), {
+      target: { value: "dev-22" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: /Open task DEV-22/ }));
+    await slot.findByText("DEV-22");
+    fireEvent.click(slot.getByRole("button", { name: "Back to tasks" }));
+    fireEvent.click(slot.getByRole("button", { name: "Board" }));
+    await slot.findByRole("heading", { name: /Todo/ });
+    fireEvent.click(slot.getByText(task.title));
+    await slot.findByText("Task description");
+    fireEvent.click(slot.getByRole("button", { name: "Back to board" }));
+    assert.ok(slot.getByText("Urgent"));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+test("Pages renders Markdown from a direct get-page read", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection: () => ({
+          hostId: "m1",
+          url: "https://tasks.example.com",
+          username: "alice",
+        }),
+        execute: ({ request: r }: any) =>
+          r.action === "projects"
+            ? {
+                projects: [{ project_key: "DEV", name: "Development" }],
+                page: 1,
+                total_pages: 1,
+              }
+            : { tasks: [], total: 0, total_pages: 0 },
+        api: ({ request: r }: any) =>
+          r.operation === "list-pages"
+            ? { data: [] }
+            : {
+                data: {
+                  page_number: 5,
+                  title: "Migration notes",
+                  content:
+                    "## Checklist\n\n- **Back up**\n- [Runbook](https://example.com/runbook)",
+                },
+              },
+      },
+    },
+  );
+  try {
+    fireEvent.click(slot.getByRole("button", { name: "Pages" }));
+    await slot.findByText("No pages found.");
+    fireEvent.change(slot.getByLabelText("Operation"), {
+      target: { value: "get-page" },
+    });
+    fireEvent.change(await slot.findByRole("spinbutton"), {
+      target: { value: "5" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Refresh / read" }));
+    await slot.findByRole("heading", { name: "Checklist" });
+    assert.equal(slot.getByText("Back up").tagName, "STRONG");
+    assert.equal(
+      slot.getByRole("link", { name: "Runbook" }).getAttribute("href"),
+      "https://example.com/runbook",
+    );
   } finally {
     slot.lifecycle.unmount();
   }

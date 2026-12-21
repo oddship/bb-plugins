@@ -1,61 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
-import DOMPurify from "dompurify";
-import { marked } from "marked";
+import { RichText, Timestamp } from "./RichText.js";
 import { z } from "zod";
 import type { rpcContract, Task } from "./contract.js";
 import { priorities } from "./model.js";
 import { Button } from "@/components/ui/button";
-
-const dates = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-function Timestamp({ value }: { value?: string | null }) {
-  if (!value || !Number.isFinite(Date.parse(value)))
-    return <>Date unavailable</>;
-  return (
-    <time dateTime={value} title={value}>
-      {dates.format(new Date(value))}
-    </time>
-  );
-}
-
-function RichText({ content }: { content: string }) {
-  const html = useMemo(() => {
-    // Keep editor HTML intact. Older tasks use Markdown, including bare URLs.
-    const source = /^\s*<(p|div|ul|ol|blockquote|pre|h[1-6]|table)\b/i.test(
-      content,
-    )
-      ? content
-      : marked.parse(content, { async: false, breaks: true });
-    const body = document.createElement("div");
-    body.append(
-      DOMPurify.sanitize(source, {
-        RETURN_DOM_FRAGMENT: true,
-        ALLOWED_TAGS:
-          "p div span br strong b em i u s del ul ol li blockquote pre code a h1 h2 h3 h4 h5 h6 hr table thead tbody tr th td".split(
-            " ",
-          ),
-        ALLOWED_ATTR: ["href", "title"],
-        ALLOW_DATA_ATTR: false,
-        ALLOW_ARIA_ATTR: false,
-        ALLOWED_URI_REGEXP: /^https?:\/\//i,
-      }),
-    );
-    for (const a of body.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-    }
-    return body.innerHTML;
-  }, [content]);
-  return (
-    <div
-      className="min-w-0 overflow-x-auto text-[15px] leading-relaxed [overflow-wrap:anywhere] [&_p+p]:mt-3 [&_ul]:list-disc [&_ol]:list-decimal [&_li]:ml-5 [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_pre]:my-2 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-3 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:text-sm [&_a[href]]:text-[color-mix(in_srgb,var(--foreground)_55%,#0ea5e9)] [&_a[href]]:underline [&_a]:underline-offset-2 [&_th]:border [&_td]:border [&_td]:p-2 [&_th]:p-2 [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold"
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
-}
 
 const chip = "rounded-full bg-muted px-2.5 py-1 text-xs font-medium";
 export function TaskSummary({ task: t }: { task: Task }) {

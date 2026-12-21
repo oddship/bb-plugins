@@ -15,6 +15,18 @@ assistant reply. The plugin reads the task when you click.
 
 ## Workspace
 
+On narrow panels, the header keeps Tasks, Board and Pages visible. Open the
+section picker for the other views. Choose **Load more projects** in the project
+picker to fetch another page of projects.
+
+In Tasks and Board, type a task ID in search and choose **Open task** to go
+straight to it. Press Enter to search the current list. **Filters and sorting**
+also contains the page size and sort direction.
+
+In Pages, search titles and content, then select a page to read it. **Back to
+pages** restores the results. The reader formats HTML and Markdown, including
+tables, headings, code and links. Use the operation picker to manage pages.
+
 The Bureaucat header switches between Tasks, Board, Pages, Cycles, Modules,
 Views, Members, Stats, Workflows and Settings. More exposes the complete supported
 operation catalog, including workspaces, notifications, task relationships and
