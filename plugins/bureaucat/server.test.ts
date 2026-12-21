@@ -64,6 +64,7 @@ test("uses public SDK only", async () => {
     {
       allow: [
         /^dompurify$/,
+        /^marked$/,
         /^jsdom$/,
         /^@testing-library\/react$/,
         /^react(?:-dom)?$/,

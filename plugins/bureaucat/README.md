@@ -8,7 +8,7 @@ composer's panel actions. The same workspace is available in navigation and thre
 
 Click a Bureaucat task button in an assistant reply to open the task in the
 thread’s right panel. The task can belong to anyone. **Back to tasks** returns
-to the list. Plain task IDs and existing web links keep their usual behavior.
+to the list. Opening a task from the board or list uses the same focused view. Plain task IDs and existing web links keep their usual behavior.
 
 To render a button, put `::bureaucat{id="DEV-123"}` on its own line in an
 assistant reply. The plugin reads the task when you click.
@@ -53,6 +53,14 @@ selected machine. Credentials remain CLI-owned.
 
 The agent action opens BB's composer. Select the intended BB project/repository
 and send the draft to start work. No task updates or comments are posted automatically.
+
+## Conversation
+
+Opening a task reads its comments with `list-comments`. Use **Refresh** to check
+for replies. After posting, the conversation reloads automatically. If a read
+fails, **Retry** only repeats the read. Dates use your local time zone.
+Descriptions and comments support editor HTML and older Markdown. Both are
+sanitized and only HTTP and HTTPS links open in a new tab.
 
 ## Setup
 
@@ -102,8 +110,7 @@ All commands accept `--machine ID` and `--json`. Use subcommand `--help` for fla
   `--assignees` and `--labels` UUID lists. Updates accept title, description,
   priority and state. Priorities: 0 none, 1 low, 2 medium, 3 high, 4 urgent.
 
-The UI puts advanced filters and creation fields in expandable sections. Use
-Task information to find identifiers. Members, Workflows and Settings also expose
+The UI puts advanced filters and creation fields in expandable sections. Open **Technical IDs** below the conversation to find identifiers. Members, Workflows and Settings also expose
 the corresponding catalogs.
 
 ## Sorting and filtering constraints

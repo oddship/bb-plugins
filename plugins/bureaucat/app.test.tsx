@@ -471,6 +471,15 @@ test("chat task opens the requested detail outside the assigned list", async () 
           url: "https://tasks.example.com",
           username: "alice",
         }),
+        api: () => ({
+          data: [
+            {
+              id: "m1",
+              username: "alice",
+              content: "See [the guide](https://example.com/guide).",
+            },
+          ],
+        }),
         execute: ({ request }: any) => {
           if (request.action === "projects")
             return { projects: [], total_pages: 0 };
@@ -484,6 +493,8 @@ test("chat task opens the requested detail outside the assigned list", async () 
   );
   try {
     await page.findByText("Task description");
+    await page.findByRole("link", { name: "the guide" });
+    assert.equal(page.queryByLabelText("Search tasks"), null);
     fireEvent.click(page.getByRole("button", { name: "Back to tasks" }));
     await page.findByRole("region", { name: "Tasks" });
     assert.deepEqual(requests, [{ action: "task", id: "DEV-1" }]);
@@ -506,5 +517,169 @@ test("chat task opens the requested detail outside the assigned list", async () 
     } finally {
       slot.lifecycle.unmount();
     }
+  }
+});
+
+test("conversation retries, renders sanitized HTML and Markdown, and refreshes after a fixture post", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const long = "path/".repeat(1300);
+  const sample = {
+    ...task,
+    title: "Prepare the staging rollout for the new billing service",
+    state_name: "In progress",
+    priority: 2,
+    assignees: [{ username: "maya" }, { username: "arthur" }],
+    labels: [{ name: "billing" }, { name: "staging" }, { name: "release" }],
+    creator_username: "mira",
+    created_at: "2026-06-11T12:45:00Z",
+    updated_at: "2026-06-12T11:09:00Z",
+    description:
+      "Verify the migration on staging before enabling the new billing flow.",
+  };
+  const rows = [
+    {
+      id: "a",
+      username: "maya",
+      first_name: "Maya",
+      last_name: "Roy",
+      created_at: "2026-06-12T11:08:00Z",
+      content:
+        "**Staging is ready.** See the [rollout checklist](https://docs.example.com).\nPlease check the logs before enabling billing.",
+    },
+    {
+      id: "b",
+      username: "arthur",
+      content:
+        '<p>Logs <em>checked</em>.</p><img src=x onerror=alert(1)><script>alert(1)</script><a href="javascript:evil()">unsafe</a><pre>' +
+        long +
+        "</pre><p>" +
+        long +
+        "</p>",
+    },
+  ];
+  let reads = 0,
+    posts = 0;
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection: () => ({
+          hostId: "m1",
+          url: "https://tasks.example.com",
+          username: "alice",
+        }),
+        execute: ({ request: r }: any) => {
+          if (r.action === "projects") return { projects: [] };
+          if (r.action === "mytasks")
+            return { tasks: [sample], total: 1, total_pages: 1 };
+          if (r.action === "task") return sample;
+          assert.deepEqual(r, {
+            action: "comment",
+            id: "DEV-1",
+            content: "Thanks!",
+          });
+          posts++;
+          return { id: "c", content: r.content };
+        },
+        api: async (input: any) => {
+          assert.deepEqual(input, {
+            hostId: "m1",
+            request: {
+              operation: "list-comments",
+              params: { project_key: "DEV", task_number: 1 },
+              confirm: false,
+            },
+          });
+          if (++reads === 1) throw new Error("Offline");
+          return {
+            data: posts
+              ? [...rows, { id: "c", username: "alice", content: "Thanks!" }]
+              : rows,
+          };
+        },
+      },
+    },
+  );
+  try {
+    fireEvent.click(await slot.findByText(sample.title));
+    await slot.findByText(/Offline/);
+    fireEvent.click(slot.getByText("Retry"));
+    const link = await slot.findByRole("link", { name: "rollout checklist" });
+    assert.equal(link.getAttribute("target"), "_blank");
+    assert.equal(link.getAttribute("href"), "https://docs.example.com");
+    assert.equal(slot.getByText("unsafe").getAttribute("href"), null);
+    assert.equal(slot.container.querySelector("img,script"), null);
+    assert.equal(slot.getByText("checked").tagName, "EM");
+    assert.equal(slot.getByText("Staging is ready.").tagName, "STRONG");
+    assert.equal(slot.container.querySelector("pre")?.textContent, long);
+    assert.ok(slot.container.querySelector("article time"));
+    assert.ok(slot.getByText(/Maya Roy/));
+    assert.equal(slot.queryByLabelText("Project"), null);
+    assert.equal(slot.container.querySelector("details")?.open, false);
+    fireEvent.change(slot.getByLabelText("Comment"), {
+      target: { value: "Thanks!" },
+    });
+    fireEvent.click(slot.getByText("Post comment"));
+    await slot.findByText("Thanks!", { selector: "article p" });
+    assert.equal(posts, 1);
+    assert.equal(reads, 3);
+    assert.equal(
+      (slot.getByLabelText("Comment") as HTMLTextAreaElement).value,
+      "",
+    );
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+test("a late response after switching tasks cannot replace the empty conversation", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const second = {
+    ...task,
+    task_id: "DEV-2",
+    task_number: 2,
+    title: "Other task",
+  };
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection: () => ({
+          hostId: "m1",
+          url: "https://tasks.example.com",
+          username: "alice",
+        }),
+        execute: ({ request: r }: any) =>
+          r.action === "projects"
+            ? { projects: [] }
+            : r.action === "mytasks"
+              ? { tasks: [task, second], total: 2, total_pages: 1 }
+              : r.id === task.task_id
+                ? task
+                : second,
+        api: ({ request: r }: any) =>
+          r.params.task_number === 1 ? pending : { data: [] },
+      },
+    },
+  );
+  try {
+    fireEvent.click(await slot.findByText(task.title));
+    await slot.findByText("Loading comments…");
+    fireEvent.click(slot.getByRole("button", { name: "Back to tasks" }));
+    fireEvent.click(await slot.findByText(second.title));
+    await slot.findByText("No comments yet.");
+    await act(async () =>
+      finish({ data: [{ id: "old", content: "stale comment" }] }),
+    );
+    assert.equal(slot.queryByText("stale comment"), null);
+    assert.ok(slot.getByText("No comments yet."));
+  } finally {
+    slot.lifecycle.unmount();
   }
 });
