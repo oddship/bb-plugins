@@ -1,3 +1,4 @@
+import type { ViewConnection } from "./SavedView.js";
 import { ProjectPicker } from "./ProjectPicker.js";
 import { sections, WorkspaceSection } from "./Workspace.js";
 import { useEffect, useRef, useState } from "react";
@@ -27,19 +28,24 @@ export function TasksPage({
   workspace,
   board = false,
   initialTask = "",
+  backLabel = "Back to view",
+  viewConnection,
+  onBackToView,
 }: {
   workspace?: React.RefObject<HTMLDivElement | null>;
   board?: boolean;
   initialTask?: string;
+  backLabel?: string;
+  viewConnection?: ViewConnection;
+  onBackToView?: (changed: boolean) => void;
 } = {}) {
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
   const context = useBbContext();
-  const [connection, setConnection] = useState<{
-    hostId: string;
-    username: string;
-    url: string;
-  } | null>(null);
+  const [connection, setConnection] = useState<ViewConnection | null>(
+    viewConnection ?? null,
+  );
+  const changed = useRef(false);
   const [projects, setProjects] = useState<
     { project_key: string; name: string }[]
   >([]);
@@ -52,15 +58,22 @@ export function TasksPage({
   const [stateId, setStateId] = useState("");
   const [assigneeIds, setAssigneeIds] = useState("");
   const [labelIds, setLabelIds] = useState("");
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [total, setTotal] = useState(0);
-  const [pages, setPages] = useState(0);
+  const [list, setList] = useState<{
+    tasks: Task[];
+    total: number;
+    total_pages: number;
+  } | null>(null);
+  const [listError, setListError] = useState("");
+  const [projectError, setProjectError] = useState("");
+  const [connectionError, setConnectionError] = useState("");
+  const loading = !list && !listError;
+  const tasks = list?.tasks ?? [];
   const pendingTask = useRef(initialTask);
   const [selected, setSelected] = useState(initialTask);
   const [detail, setDetail] = useState<Task | null>(null);
   const [error, setError] = useState("");
   const [detailError, setDetailError] = useState("");
-  const [loading, setLoading] = useState(false);
+
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"" | "create" | "edit">("");
@@ -72,25 +85,26 @@ export function TasksPage({
   const [commentRevision, refreshComments] = useState(0);
   const [comment, setComment] = useState("");
   const [notice, setNotice] = useState("");
-  const report = (e: unknown) =>
-    setError(e instanceof Error ? e.message : String(e));
+  const message = (e: unknown) =>
+    (e instanceof Error ? e.message : String(e)) || "Request failed.";
   useEffect(() => {
+    if (viewConnection) return;
     let alive = true;
     rpc.call("connection").then(
       (v) => {
         if (alive) {
           setConnection(v);
-          setError("");
+          setConnectionError("");
         }
       },
-      (e) => alive && report(e),
+      (e) => alive && setConnectionError(message(e)),
     );
     return () => {
       alive = false;
     };
   }, [rpc, revision]);
   useEffect(() => {
-    if (!connection) return;
+    if (!connection || viewConnection) return;
     let alive = true;
     rpc
       .call("execute", {
@@ -100,6 +114,7 @@ export function TasksPage({
       .then(
         (v) => {
           if (alive && "projects" in v) {
+            setProjectError("");
             setProjects((old) =>
               projectPage === 1
                 ? v.projects
@@ -113,22 +128,23 @@ export function TasksPage({
             setProjectMore(v.page < v.total_pages);
           }
         },
-        (e) => alive && report(e),
+        (e) => alive && setProjectError(message(e)),
       );
     return () => {
       alive = false;
     };
   }, [rpc, connection?.hostId, projectPage, revision]);
   useEffect(() => {
-    if (!connection) return;
-    setTasks([]);
+    if (!connection || viewConnection) return;
+    setList(null);
+    setListError("");
     setSelected(pendingTask.current);
     pendingTask.current = "";
     setDetail(null);
     setMode("");
     setNotice("");
     let alive = true;
-    setLoading(true);
+
     const request: Request = project
       ? {
           action: "tasks",
@@ -158,16 +174,12 @@ export function TasksPage({
       })
       .then(
         (v) => {
-          if (alive && "tasks" in v) {
-            setTasks(v.tasks);
-            setPages(v.total_pages);
-            setTotal(v.total);
-            setError("");
-          }
+          if (!alive) return;
+          if ("tasks" in v) setList(v);
+          else setListError("Unexpected task response.");
         },
-        (e) => alive && report(e),
-      )
-      .finally(() => alive && setLoading(false));
+        (e) => alive && setListError(message(e)),
+      );
     return () => {
       alive = false;
     };
@@ -210,6 +222,7 @@ export function TasksPage({
         hostId: connection?.hostId,
         request: withoutUndefined(request),
       });
+      changed.current = true;
       if (request.action === "comment") {
         refreshComments((n) => n + 1);
         setPosted(true);
@@ -219,10 +232,15 @@ export function TasksPage({
       if ("task_id" in v) {
         setDetail(v);
         setSelected(v.task_id);
-        setTasks((old) => old.map((t) => (t.task_id === v.task_id ? v : t)));
+        setList(
+          (old) =>
+            old && {
+              ...old,
+              tasks: old.tasks.map((t) => (t.task_id === v.task_id ? v : t)),
+            },
+        );
       }
       setMode("");
-      setComment("");
       setNotice(
         request.action === "create"
           ? "Task created. Refresh the list to see it."
@@ -231,11 +249,24 @@ export function TasksPage({
     } catch (e) {
       if (request.action === "comment")
         setPostError(e instanceof Error ? e.message : String(e));
-      else report(e);
+      else setError(message(e));
     } finally {
       setBusy(false);
     }
   }
+  const edits = detail
+    ? {
+        ...(title.trim() !== detail.title.trim()
+          ? { title: title.trim() }
+          : {}),
+        ...(description !== (detail.description ?? "") ? { description } : {}),
+        ...(priority !== detail.priority ? { priority } : {}),
+        ...(stateId.trim() && stateId.trim() !== detail.state_id
+          ? { stateId: stateId.trim() }
+          : {}),
+      }
+    : {};
+  const hasEdits = Object.keys(edits).length > 0;
   const focused = Boolean(selected || mode);
   const listScroll = useRef(0);
   useEffect(() => {
@@ -265,12 +296,13 @@ export function TasksPage({
             Refresh
           </Button>
         )}
-        {!focused && error && (
+        {connectionError && <p role="alert">{connectionError}</p>}
+        {!focused && projectError && (
           <p
             role="alert"
             className="rounded border border-destructive p-3 text-sm"
           >
-            {error}
+            Couldn’t load projects. {projectError}
           </p>
         )}
         {!connection && (
@@ -303,9 +335,9 @@ export function TasksPage({
                     }}
                     className="h-9 min-w-0 max-w-[calc(100%-5.5rem)] cursor-pointer truncate rounded-md bg-background pr-1 text-lg font-semibold tracking-tight"
                   />
-                  {!loading && (
+                  {list && (
                     <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium tabular-nums">
-                      {total}
+                      {list.total}
                     </span>
                   )}
                   <Button
@@ -376,7 +408,18 @@ export function TasksPage({
                       Grouped by state on this page
                     </p>
                   )}
-                  {loading ? (
+                  {listError ? (
+                    <div className="space-y-2 py-4 text-sm">
+                      <p role="alert">Couldn’t load tasks. {listError}</p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setRevision((n) => n + 1)}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : loading ? (
                     <p role="status" className="p-5">
                       Loading tasks…
                     </p>
@@ -423,27 +466,29 @@ export function TasksPage({
                       />
                     ))
                   )}
-                  <div className="flex flex-wrap items-center justify-between gap-2 py-3">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || loading || page === 1}
-                      onClick={() => setPage((n) => n - 1)}
-                    >
-                      Previous
-                    </Button>
-                    <span className="text-xs text-muted-foreground">
-                      Page {page} of {Math.max(1, pages)}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || loading || page >= pages}
-                      onClick={() => setPage((n) => n + 1)}
-                    >
-                      Next
-                    </Button>
-                  </div>
+                  {list && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy || loading || page === 1}
+                        onClick={() => setPage((n) => n - 1)}
+                      >
+                        Previous
+                      </Button>
+                      <span className="text-xs text-muted-foreground">
+                        Page {page} of {Math.max(1, list.total_pages)}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy || loading || page >= list.total_pages}
+                        onClick={() => setPage((n) => n + 1)}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  )}
                 </section>
               </>
             )}
@@ -458,6 +503,7 @@ export function TasksPage({
                     className="-ml-3"
                     disabled={busy}
                     onClick={() => {
+                      if (onBackToView) return onBackToView(changed.current);
                       setError("");
                       setSelected("");
                       setMode("");
@@ -465,7 +511,11 @@ export function TasksPage({
                     }}
                   >
                     <span aria-hidden>←</span>{" "}
-                    {board ? "Back to board" : "Back to tasks"}
+                    {onBackToView
+                      ? backLabel
+                      : board
+                        ? "Back to board"
+                        : "Back to tasks"}
                   </Button>
                   {detail && (
                     <a
@@ -507,14 +557,11 @@ export function TasksPage({
                             .map((v) => v.trim())
                             .filter(Boolean),
                         });
-                      else if (detail)
+                      else if (detail && hasEdits)
                         void write({
                           action: "update",
                           id: detail.task_id,
-                          title,
-                          description,
-                          priority,
-                          stateId: stateId.trim() || undefined,
+                          ...edits,
                         });
                     }}
                   >
@@ -597,7 +644,13 @@ export function TasksPage({
                       </div>
                     </details>
                     <div className="flex gap-2">
-                      <Button disabled={busy || !title.trim()}>
+                      <Button
+                        disabled={
+                          busy ||
+                          !title.trim() ||
+                          (mode === "edit" && !hasEdits)
+                        }
+                      >
                         {busy
                           ? "Saving…"
                           : mode === "create"
@@ -764,6 +817,15 @@ function BureaucatWorkspace({ initialTask = "" }: { initialTask?: string }) {
         />
       ) : (
         <WorkspaceSection
+          renderTask={(id, connection, back, backLabel) => (
+            <TasksPage
+              key={id}
+              initialTask={id}
+              viewConnection={connection}
+              onBackToView={back}
+              backLabel={backLabel}
+            />
+          )}
           key={section}
           section={section}
           workspace={workspace}

@@ -816,3 +816,530 @@ test("Pages renders Markdown from a direct get-page read", async () => {
     slot.lifecycle.unmount();
   }
 });
+
+test("workspace sections preserve results on back and keep technical details collapsed", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const cycles = [
+    {
+      id: "cycle-a",
+      title: "June release",
+      status: "in_progress",
+      start_date: "2026-06-01",
+      end_date: "2026-06-15",
+      total_tasks: 20,
+      completed_tasks: 14,
+    },
+    {
+      id: "cycle-b",
+      title: "July release",
+      status: "planned",
+      total_tasks: 8,
+      completed_tasks: 0,
+    },
+  ];
+  const responses: Record<string, unknown> = {
+    "list-cycles": { cycles, total: 2, page: 1, total_pages: 1 },
+    "get-cycle": {
+      ...cycles[0],
+      description: "<p>Ship the <strong>billing fixes</strong>.</p>",
+    },
+    "list-cycle-tasks": [],
+    "list-modules": { modules: [] },
+    "list-tasks": { tasks: [], page: 1, total: 0, total_pages: 0 },
+    "list-views": [
+      {
+        name: "Team backlog",
+        slug: "team-backlog",
+        visibility: "project",
+        group_by: "state",
+      },
+    ],
+    "get-view": {
+      name: "Team backlog",
+      description: "**Grouped by state**",
+      filter_tree: { op: "and" },
+    },
+    "list-project-members": [
+      {
+        username: "maya",
+        first_name: "Maya",
+        last_name: "Roy",
+        role: "admin",
+        user_id: "hidden-id",
+      },
+      { username: "li", first_name: "Li", last_name: "Chan", role: "member" },
+    ],
+    "get-project-stats": {
+      totals: { tasks: 142, members: 12, cycles: 3, pages: 7 },
+      tasks_by_state: [
+        { name: "In progress", count: 15 },
+        { name: "Done", count: 70 },
+      ],
+      workload: [
+        { username: "maya", open_tasks: 4 },
+        { username: "li", open_tasks: 6 },
+      ],
+    },
+    "get-workflow": {
+      configured: false,
+      enabled: false,
+      states: [],
+      transitions: [],
+    },
+    "get-project": {
+      name: "Development",
+      id: "hidden-id",
+      description: "<p>Engineering <strong>handbook</strong></p>",
+      project_key: "DEV",
+      role: "admin",
+      updated_at: "2026-06-10T10:00:00Z",
+    },
+    "list-workspaces": {
+      workspaces: [
+        {
+          name: "Engineering",
+          workspace_key: "ENG",
+          member_count: 20,
+          project_count: 4,
+          role: "admin",
+        },
+      ],
+    },
+    "get-workspace": { name: "Engineering", description: "Workspace overview" },
+  };
+  const requests: any[] = [];
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection: () => ({
+          hostId: "m1",
+          url: "https://tasks.example.com",
+          username: "alice",
+        }),
+        execute: ({ request: r }: any) =>
+          r.action === "projects"
+            ? {
+                projects: [{ project_key: "DEV", name: "Development" }],
+                page: 1,
+                total_pages: 1,
+              }
+            : { tasks: [], total: 0, total_pages: 0 },
+        api: ({ request: r }: any) => {
+          requests.push(r);
+          return { data: responses[r.operation] };
+        },
+      },
+    },
+  );
+  async function open(section: string, expected: string) {
+    fireEvent.change(slot.getByLabelText("Other sections"), {
+      target: { value: section },
+    });
+    await slot.findAllByText(expected);
+  }
+  try {
+    await open("Cycles", "June release");
+    fireEvent.click(slot.getByText("June release"));
+    await slot.findByText("billing fixes");
+    await slot.findByText("No tasks in this cycle.");
+    assert.deepEqual(requests.at(-1).params, {
+      project_key: "DEV",
+      cycle_id: "cycle-a",
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Back to cycles" }));
+    assert.ok(slot.getByText("July release"));
+    assert.equal(
+      requests.filter((r) => r.operation === "list-cycles").length,
+      1,
+    );
+    await open("Modules", "No modules found.");
+    await open("Views", "Team backlog");
+    fireEvent.click(slot.getByText("Team backlog"));
+    await slot.findByText("Grouped by state");
+    await slot.findByText("No tasks match this view.");
+    assert.deepEqual(requests.at(-2).params, {
+      project_key: "DEV",
+      slug: "team-backlog",
+    });
+    await open("Members", "Maya Roy");
+    fireEvent.change(slot.getByLabelText("Find a member or role"), {
+      target: { value: "admin" },
+    });
+    assert.equal(slot.queryByText("Li Chan"), null);
+    assert.equal(slot.getByText("hidden-id").closest("details")?.open, false);
+    await open("Stats", "Tasks by state");
+    assert.equal(
+      slot.getByRole("progressbar", { name: "Done" }).getAttribute("value"),
+      "70",
+    );
+    await open("Workflows", "No custom workflow");
+    await open("Settings", "handbook");
+    assert.ok(slot.container.querySelector("time"));
+    await open("More", "Engineering");
+    fireEvent.click(slot.getByText("Engineering"));
+    await slot.findByText("Workspace overview");
+    assert.deepEqual(requests.at(-1).params, { workspace_key: "ENG" });
+    assert.ok(requests.every((r) => r.confirm === false));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+test("saved view loads its own tasks, preserves layout on return and retries failed reads", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const view = {
+    name: "My bugs and incidents",
+    description:
+      "Open bugs and incidents assigned to you, including shared assignments.",
+    slug: "my-bugs-and-incidents",
+    sort_by: "priority",
+    sort_dir: "desc",
+    default_tab: "board",
+    group_by: "state",
+    visibility: "shared",
+  };
+  const rows = [
+    "Retry billing events after a timeout",
+    "Prevent duplicate webhook delivery",
+    "Fix sign-in on mobile",
+    "Update the staging health check",
+    "Handle missing payment references",
+    "Investigate intermittent sync delays",
+  ].map((title, i) => ({
+    ...task,
+    task_id: "DEV-" + (i + 1),
+    title,
+    assignees: [{ username: "maya" }],
+    priority: 3 - Math.floor(i / 2),
+    state_name: ["In progress", "Inbox", "Backlog"][i % 3],
+    comment_count: i,
+  }));
+  const requests: any[] = [];
+  let fail = true;
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection: () => ({
+          hostId: "m1",
+          url: "https://tasks.example.com",
+          username: "alice",
+        }),
+        execute: ({ request: r }: any) =>
+          r.action === "projects"
+            ? {
+                projects: [{ project_key: "DEV", name: "Development" }],
+                page: 1,
+                total_pages: 1,
+              }
+            : r.action === "task"
+              ? task
+              : { tasks: [], total: 0, total_pages: 0 },
+        api: async ({ request: r }: any) => {
+          requests.push(r);
+          if (r.operation === "list-views") return { data: [view] };
+          if (r.operation === "get-view") return { data: view };
+          if (r.operation === "list-comments") return { data: [] };
+          if (fail) {
+            fail = false;
+            throw new Error("Offline");
+          }
+          return {
+            data: {
+              page: r.params.page,
+              total_pages: 2,
+              total: 31,
+              tasks:
+                r.params.page === 1
+                  ? rows
+                  : [{ ...task, title: "Other issue" }],
+            },
+          };
+        },
+      },
+    },
+  );
+  try {
+    fireEvent.change(slot.getByLabelText("Other sections"), {
+      target: { value: "Views" },
+    });
+    fireEvent.click(await slot.findByText(view.name));
+    await slot.findByText(/Offline/);
+    fireEvent.click(slot.getByRole("button", { name: "Retry" }));
+    await slot.findByText(rows[0].title);
+    assert.deepEqual(requests.at(-1), {
+      operation: "list-tasks",
+      params: {
+        project_key: "DEV",
+        view: view.slug,
+        sort_by: "priority",
+        sort_dir: "desc",
+        page: 1,
+        per_page: 30,
+      },
+      confirm: false,
+    });
+    assert.equal(
+      slot.getByText("View settings").closest("details")?.open,
+      false,
+    );
+    assert.ok(slot.getByRole("heading", { name: /In progress/ }));
+    fireEvent.click(slot.getByText(rows[0].title));
+    await slot.findByText("No comments yet.");
+    fireEvent.click(slot.getByRole("button", { name: "Back to view" }));
+    assert.ok(slot.getByText(rows[0].title));
+    fireEvent.click(slot.getByRole("button", { name: "List" }));
+    assert.equal(slot.queryByRole("heading", { name: /In progress/ }), null);
+    fireEvent.click(slot.getByRole("button", { name: "Next" }));
+    await slot.findByText("Other issue");
+    assert.equal(requests.at(-1).params.view, view.slug);
+    assert.equal(requests.at(-1).params.page, 2);
+    fireEvent.click(slot.getByRole("button", { name: "Back to views" }));
+    assert.ok(slot.getByText(view.name));
+    assert.ok(requests.every((r) => r.confirm === false));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+const connection = () => ({
+  hostId: "m1",
+  url: "https://tasks.example.com",
+  username: "alice",
+});
+const projects = {
+  projects: [{ project_key: "DEV", name: "Development" }],
+  page: 1,
+  total_pages: 1,
+};
+const assigned = { tasks: [task], total: 1, total_pages: 1, page: 1 };
+
+test("only changed fields are saved and comment drafts survive edits", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const updates: any[] = [];
+  const original = {
+    ...task,
+    state_id: "11111111-1111-4111-8111-111111111111",
+    priority: 3,
+  };
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection,
+        execute: ({ request: r }: any) => {
+          if (r.action === "projects") return projects;
+          if (r.action === "mytasks") return assigned;
+          if (r.action === "task") return original;
+          updates.push(r);
+          return { ...original, ...r, title: "Rename" };
+        },
+        api: () => ({ data: [] }),
+      },
+    },
+  );
+  try {
+    fireEvent.click(await slot.findByText(task.title));
+    fireEvent.change(await slot.findByLabelText("Comment"), {
+      target: { value: "Draft to keep" },
+    });
+    fireEvent.click(slot.getByText("Edit"));
+    assert.ok((slot.getByText("Save changes") as HTMLButtonElement).disabled);
+    fireEvent.change(slot.getByLabelText("Title"), {
+      target: { value: "Rename" },
+    });
+    fireEvent.click(slot.getByText("Save changes"));
+    await slot.findByText("Task saved.");
+    assert.deepEqual(updates, [
+      { action: "update", id: task.task_id, title: "Rename" },
+    ]);
+    assert.equal(
+      (slot.getByLabelText("Comment") as HTMLTextAreaElement).value,
+      "Draft to keep",
+    );
+    fireEvent.click(slot.getByText("Edit"));
+    fireEvent.change(slot.getByLabelText("Description"), {
+      target: { value: "" },
+    });
+    fireEvent.change(slot.getByLabelText("Priority"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(slot.getByText("Save changes"));
+    await slot.findByText("No description.");
+    assert.deepEqual(updates[1], {
+      action: "update",
+      id: task.task_id,
+      priority: 0,
+      description: "",
+    });
+    assert.equal(
+      (slot.getByLabelText("Comment") as HTMLTextAreaElement).value,
+      "Draft to keep",
+    );
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+test("failed task pages hide stale counts and retry independently of project errors", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  let attempts = 0;
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection,
+        execute: async ({ request: r }: any) => {
+          if (r.action === "projects") throw new Error("Project problem");
+          if (r.page === 2 && ++attempts === 1) throw new Error("Page problem");
+          return { ...assigned, total: 47, total_pages: 2, page: r.page };
+        },
+      },
+    },
+  );
+  try {
+    await slot.findByText("47");
+    fireEvent.click(slot.getByText("Next"));
+    await slot.findByText(/Page problem/);
+    assert.equal(slot.queryByText("47"), null);
+    assert.equal(slot.queryByText(/Page 2 of/), null);
+    assert.equal(slot.queryByText("No tasks found."), null);
+    fireEvent.click(slot.getByText("Retry"));
+    await slot.findByText("Page 2 of 2");
+    assert.ok(slot.getByText(/Project problem/));
+    assert.equal(slot.queryByText(/Page problem/), null);
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+test("create-project accepts a fresh key without any existing projects", async () => {
+  const app = await loadPluginApp(() => import("./app.js"));
+  const writes: any[] = [];
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      rpc: {
+        connection,
+        execute: ({ request: r }: any) =>
+          r.action === "projects" ? { ...projects, projects: [] } : assigned,
+        api: ({ request: r }: any) => {
+          if (r.confirm) writes.push(r);
+          return { data: [] };
+        },
+      },
+    },
+  );
+  try {
+    fireEvent.change(slot.getByLabelText("Other sections"), {
+      target: { value: "More" },
+    });
+    await slot.findByText("No workspaces found.");
+    fireEvent.change(slot.getByLabelText("Operation"), {
+      target: { value: "create-project" },
+    });
+    assert.equal(slot.queryByLabelText("Project"), null);
+    const key = slot.getByLabelText("Project key") as HTMLInputElement;
+    fireEvent.change(key, { target: { value: "bad-key" } });
+    assert.equal(key.validity.valid, false);
+    fireEvent.change(slot.getByLabelText(/^Name/), {
+      target: { value: "Example" },
+    });
+    fireEvent.change(slot.getByLabelText(/^Workspace id/), {
+      target: { value: "11111111-1111-4111-8111-111111111111" },
+    });
+    fireEvent.click(slot.getByRole("checkbox"));
+    fireEvent.change(key, { target: { value: "new1" } });
+    assert.equal(key.value, "NEW1");
+    assert.ok((slot.getByText("Apply change") as HTMLButtonElement).disabled);
+    fireEvent.click(slot.getByRole("checkbox"));
+    fireEvent.click(slot.getByText("Apply change"));
+    await slot.findByText(/Change applied/);
+    assert.deepEqual(writes, [
+      {
+        operation: "create-project",
+        params: {
+          name: "Example",
+          workspace_id: "11111111-1111-4111-8111-111111111111",
+          project_key: "NEW1",
+        },
+        confirm: true,
+      },
+    ]);
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+for (const kind of ["cycle", "module"])
+  test(
+    kind + " details load tasks with retry, open comments and return",
+    async () => {
+      const app = await loadPluginApp(() => import("./app.js"));
+      const section = kind === "cycle" ? "Cycles" : "Modules";
+      const item = {
+        id: "id-1",
+        title: "June rollout",
+        status: "in_progress",
+        total_tasks: 1,
+        completed_tasks: 0,
+      };
+      let reads = 0;
+      const slot = renderSlot(
+        app.navPanels[0]!,
+        { subPath: "" },
+        {
+          rpc: {
+            connection,
+            execute: ({ request: r }: any) =>
+              r.action === "projects"
+                ? projects
+                : r.action === "task"
+                  ? task
+                  : assigned,
+            api: async ({ request: r }: any) => {
+              assert.equal(r.confirm, false);
+              if (r.operation === "list-" + kind + "s")
+                return { data: { [kind + "s"]: [item] } };
+              if (r.operation === "get-" + kind) return { data: item };
+              if (r.operation === "list-comments")
+                return { data: [{ id: "c", content: "Discuss the rollout" }] };
+              assert.equal(r.operation, "list-" + kind + "-tasks");
+              assert.deepEqual(r.params, {
+                project_key: "DEV",
+                [kind + "_id"]: item.id,
+              });
+              if (++reads === 1) throw new Error("Offline");
+              return { data: reads === 2 ? [task] : [] };
+            },
+          },
+        },
+      );
+      try {
+        fireEvent.change(slot.getByLabelText("Other sections"), {
+          target: { value: section },
+        });
+        fireEvent.click(await slot.findByText(item.title));
+        await slot.findByText(/Offline/);
+        fireEvent.click(slot.getByText("Retry"));
+        fireEvent.click(await slot.findByText(task.title));
+        await slot.findByText("Discuss the rollout");
+        fireEvent.click(slot.getByRole("button", { name: "Back to " + kind }));
+        assert.ok(slot.getByText(task.title));
+        fireEvent.click(slot.getByText("Refresh"));
+        await slot.findByText("No tasks in this " + kind + ".");
+        fireEvent.click(
+          slot.getByRole("button", { name: "Back to " + kind + "s" }),
+        );
+        assert.ok(slot.getByText(item.title));
+      } finally {
+        slot.lifecycle.unmount();
+      }
+    },
+  );

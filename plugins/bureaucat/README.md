@@ -32,7 +32,23 @@ Views, Members, Stats, Workflows and Settings. More exposes the complete support
 operation catalog, including workspaces, notifications, task relationships and
 comment reads. Existing `/plugins/bureaucat/tasks` links still open the workspace.
 
-Choose a project, then an operation. Read views load automatically when the
+Opening a saved view loads matching top-level tasks with Bureaucat’s saved
+filters and sort order. Switch between List and Board without changing the saved
+view. Boards group each page by state, state type, priority, assignee, label,
+due date, start date, creation date or update date. A task can appear under
+multiple people or labels. Date groups use local time and weeks start on Monday.
+Open a task to read its conversation, then use **Back to view** to return.
+
+Select a cycle or module to browse its tasks and open their conversations.
+A failed task list has a separate **Retry** action. Back returns
+to the same results. Expand **Filters and pagination** for optional read fields.
+Search project members by name, username or role. Expand a row for its full
+record and **Technical details** for identifiers.
+
+In **More**, choose **Create project** and type a new key (2 to 10 letters
+or digits), a name and the workspace ID. This also works for your first project.
+
+For project operations, choose a project. Read views load automatically when the
 project is selected. Forms expose the operation's supported fields and show its
 result. Changes require submitting the form with its explicit confirmation
 checked. Changing a field clears confirmation. Permissions remain enforced by
@@ -157,8 +173,9 @@ Credentials remain owned by the CLI, normally in
 
 Responses are validated and descriptions are limited to 24,000 characters.
 Larger descriptions fail validation instead of being silently truncated. HTML
-is sanitized before rendering. Updates preserve the original description markup
-and allow empty descriptions.
+is sanitized before rendering. Edits send only the fields you changed.
+You can clear a description or set priority to zero. Saving an edit keeps
+an unsent comment on the same task.
 
 Writes are not retried. After an ambiguous write failure, read the task before
 trying again. The API catalog also exposes comment reads, task deletion, assignment changes,

@@ -11,10 +11,21 @@ const stateColors: Record<string, string> = {
 export function TaskRow({
   task,
   board = false,
+  showState = !board,
   onOpen,
   disabled,
 }: {
-  task: Task;
+  task: Pick<
+    Task,
+    | "task_id"
+    | "title"
+    | "priority"
+    | "state_name"
+    | "state_type"
+    | "assignees"
+    | "comment_count"
+  >;
+  showState?: boolean;
   board?: boolean;
   onOpen: (id: string) => void;
   disabled: boolean;
@@ -68,7 +79,7 @@ export function TaskRow({
           (board ? "" : "@2xl:w-56 @2xl:grid @2xl:grid-cols-[1fr_5rem]")
         }
       >
-        {!board && (
+        {showState && (
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2 py-1">
             <span
               className={
