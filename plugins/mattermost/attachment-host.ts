@@ -3,6 +3,7 @@ import { join, sep } from "node:path";
 import { z } from "zod";
 import { fileSchema, type Attachment, mattermostId } from "./contract";
 import { runMm } from "./mm";
+import { DEFAULT_SERVER_ID, serverEnv, type MattermostServer } from "./servers";
 
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 type Prepared = {
@@ -18,6 +19,9 @@ const record = z.object({
   mime_type: z.string(),
   saved_to: z.string(),
 });
+// The server never sends the implicit default target; url keys configured servers.
+const key = (server: MattermostServer | undefined, fileId: string) =>
+  (server && server.id !== DEFAULT_SERVER_ID ? server.url + ":" : "") + fileId;
 export class AttachmentHost {
   private saved = new Map<string, Prepared>();
   private pending = new Map<string, Promise<Prepared>>();
@@ -26,30 +30,43 @@ export class AttachmentHost {
     fileId: string,
     tempDir: string,
     signal: AbortSignal,
+    server?: MattermostServer,
   ): Promise<Prepared> {
     mattermostId.parse(fileId);
-    const cached = this.saved.get(fileId);
+    const cacheKey = key(server, fileId);
+    const cached = this.saved.get(cacheKey);
     if (cached) {
       cached.accessed = Date.now();
       return cached;
     }
-    const pending = this.pending.get(fileId);
+    const pending = this.pending.get(cacheKey);
     if (pending) return pending;
     if (this.pending.size >= 6)
       throw new Error("Too many attachment downloads. Try again shortly.");
-    const job = this.download(fileId, tempDir, signal);
-    this.pending.set(fileId, job);
+    const job = this.download(fileId, tempDir, signal, cacheKey, server);
+    this.pending.set(cacheKey, job);
     try {
       return await job;
     } finally {
-      this.pending.delete(fileId);
+      this.pending.delete(cacheKey);
     }
   }
-  private async download(fileId: string, tempDir: string, signal: AbortSignal) {
+  private async download(
+    fileId: string,
+    tempDir: string,
+    signal: AbortSignal,
+    cacheKey: string,
+    server?: MattermostServer,
+  ) {
     const directory = await mkdtemp(join(tempDir, "mattermost-file-"));
     try {
+      const env = serverEnv(server);
       const raw = JSON.parse(
-        await this.run(["download", fileId, "--output", directory], signal),
+        await this.run(
+          ["download", fileId, "--output", directory],
+          signal,
+          Object.keys(env).length ? env : undefined,
+        ),
       );
       const metadata = z.array(record).length(1).parse(raw)[0];
       if (metadata.file_id !== fileId)
@@ -70,7 +87,7 @@ export class AttachmentHost {
         size: info.size,
       });
       const saved = { file, path, directory, accessed: Date.now() };
-      this.saved.set(fileId, saved);
+      this.saved.set(cacheKey, saved);
       let total = [...this.saved.values()].reduce(
         (n, v) => n + (v.file.size ?? 0),
         0,
@@ -79,7 +96,7 @@ export class AttachmentHost {
         (a, b) => a[1].accessed - b[1].accessed,
       )) {
         if (this.saved.size <= 64 && total <= 128 * 1024 * 1024) break;
-        if (id === fileId) continue;
+        if (id === cacheKey) continue;
         this.saved.delete(id);
         total -= old.file.size ?? 0;
         await rm(old.directory, { recursive: true, force: true });
@@ -96,6 +113,7 @@ export class AttachmentHost {
     length: number,
     tempDir: string,
     signal: AbortSignal,
+    server?: MattermostServer,
   ) {
     if (
       !Number.isInteger(offset) ||
@@ -105,7 +123,7 @@ export class AttachmentHost {
       length > 1024 * 1024
     )
       throw new Error("Invalid attachment range.");
-    const saved = await this.prepare(fileId, tempDir, signal);
+    const saved = await this.prepare(fileId, tempDir, signal, server);
     const file = await open(saved.path, "r");
     try {
       const buffer = Buffer.alloc(

@@ -9,9 +9,11 @@ import "./message-body.css";
 export function MessageBody({
   content,
   files = [],
+  server,
 }: {
   content: string;
   files?: Attachment[];
+  server?: string;
 }) {
   const pluginId = experimental_usePluginId();
   const { values } = useSettings();
@@ -23,6 +25,7 @@ export function MessageBody({
           files,
           pluginId,
           String(values?.hostId ?? ""),
+          server,
         )}
       />
     </div>

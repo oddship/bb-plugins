@@ -136,3 +136,20 @@ test("distinct cold reads respect the two-process limit and queued work stops on
   expect(settled[3].status).toBe("rejected");
   expect(starts).toEqual([0, 1, 2]);
 });
+
+test("cache keys separate servers while the default server keeps the old key", async () => {
+  const s = setup(),
+    run = vi.fn(async () => s.snapshot());
+  expect(cacheKey("host-a", request)).toBe(
+    cacheKey("host-a", request, "default"),
+  );
+  expect(cacheKey("host-a", request, "alg")).not.toBe(
+    cacheKey("host-a", request, "itech"),
+  );
+  await s.cache.read("host-a", request, run);
+  await s.cache.read("host-a", request, run, "default");
+  expect(run).toHaveBeenCalledTimes(1);
+  await s.cache.read("host-a", request, run, "alg");
+  await s.cache.read("host-a", request, run, "itech");
+  expect(run).toHaveBeenCalledTimes(3);
+});

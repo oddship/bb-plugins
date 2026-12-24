@@ -109,6 +109,7 @@ export const linkSchema = z.object({
   conversationId: mattermostId,
   title: z.string().max(180),
   createdAt: z.string(),
+  server: z.string().optional(),
 });
 export type ConversationLink = z.infer<typeof linkSchema>;
 export const contextSchema = z.object({
@@ -120,15 +121,32 @@ export const contextSchema = z.object({
   links: z.array(linkSchema),
 });
 export type ThreadContext = z.infer<typeof contextSchema>;
+export const serverSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
+export const serverInfoSchema = z.object({
+  id: serverSchema,
+  label: z.string().max(40),
+  url: z.string(),
+});
+export type ServerInfo = z.infer<typeof serverInfoSchema>;
 export const rpcContract = defineRpcContract({
-  read: { input: requestSchema, output: resultSchema },
-  stars: { input: z.null(), output: z.array(starSchema) },
+  servers: { input: z.null(), output: z.array(serverInfoSchema) },
+  read: {
+    input: z
+      .object({ request: requestSchema, server: serverSchema.optional() })
+      .strict(),
+    output: resultSchema,
+  },
+  stars: {
+    input: z.object({ server: serverSchema.optional() }).nullable(),
+    output: z.array(starSchema),
+  },
   star: {
     input: z
       .object({
         conversationId: mattermostId,
         title: z.string().trim().min(1).max(180),
         action: z.enum(["star", "unstar", "pin", "unpin"]),
+        server: serverSchema.optional(),
       })
       .strict(),
     output: z.array(starSchema),
@@ -144,38 +162,54 @@ export const rpcContract = defineRpcContract({
         conversationId: mattermostId,
         title: z.string().trim().min(1).max(180),
         remove: z.boolean().default(false),
+        server: serverSchema.optional(),
       })
       .strict(),
     output: z.array(linkSchema),
   },
 });
+export const serverTarget = z
+  .object({
+    url: z.string().url(),
+    configPath: z.string().optional(),
+  })
+  .strict()
+  .optional();
+export const hostReadSchema = z
+  .object({ request: requestSchema, server: serverTarget })
+  .strict();
+export const hostAttachmentSchema = z
+  .object({ fileId: mattermostId, server: serverTarget })
+  .strict();
+export const hostAttachmentChunkSchema = z
+  .object({
+    fileId: mattermostId,
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .max(64 * 1024 * 1024),
+    length: z
+      .number()
+      .int()
+      .min(1)
+      .max(1024 * 1024),
+    server: serverTarget,
+  })
+  .strict();
 export const hostContract = defineRpcContract({
   attachment: {
-    input: z.object({ fileId: mattermostId }).strict(),
+    input: hostAttachmentSchema,
     output: fileSchema,
     experimental_retryable: true,
   },
   attachmentChunk: {
-    input: z
-      .object({
-        fileId: mattermostId,
-        offset: z
-          .number()
-          .int()
-          .min(0)
-          .max(64 * 1024 * 1024),
-        length: z
-          .number()
-          .int()
-          .min(1)
-          .max(1024 * 1024),
-      })
-      .strict(),
+    input: hostAttachmentChunkSchema,
     output: z.object({ base64: z.string().max(1400000) }),
     experimental_retryable: true,
   },
   read: {
-    input: requestSchema,
+    input: hostReadSchema,
     output: snapshotSchema,
     experimental_retryable: true,
   },

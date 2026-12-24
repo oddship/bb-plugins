@@ -2,6 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { mattermostId, fileSchema, type Attachment } from "./contract";
 import { MAX_FILE_BYTES } from "./attachment-host";
+import { DEFAULT_SERVER_ID, scope } from "./servers";
 
 export function safeMime(raw: string) {
   const mime = raw.split(";")[0].trim().toLowerCase();
@@ -34,11 +35,13 @@ export function byteRange(header: string | undefined, size: number) {
   end = Math.min(end, size - 1);
   return { start, end, partial: true };
 }
+export type RemoteServerTarget = { url: string; configPath?: string };
 type Remote = {
   prepare: (
     hostId: string,
     fileId: string,
     signal: AbortSignal,
+    server?: RemoteServerTarget,
   ) => Promise<Attachment>;
   chunk: (
     hostId: string,
@@ -46,6 +49,7 @@ type Remote = {
     offset: number,
     length: number,
     signal: AbortSignal,
+    server?: RemoteServerTarget,
   ) => Promise<{ base64: string }>;
 };
 export function registerAttachmentRoute(
@@ -57,13 +61,23 @@ export function registerAttachmentRoute(
 ) {
   bb.http.route("GET", "/attachment", async (c) => {
     const fileId = c.req.query("fileId"),
-      requestedHost = c.req.query("hostId");
+      requestedHost = c.req.query("hostId"),
+      requestedServer = c.req.query("server");
     if (!mattermostId.safeParse(fileId).success)
       return c.text("Invalid attachment ID.", 400);
+    if (
+      requestedServer !== undefined &&
+      !/^[a-z0-9][a-z0-9-]{0,31}$/.test(requestedServer)
+    )
+      return c.text("Invalid Mattermost server.", 400);
     if (c.req.header("Sec-Fetch-Site") === "cross-site")
       return c.text("Attachment requires the BB app.", 403);
-    const hostId = needHost();
-    if (requestedHost !== hostId)
+    const selectedHost = needHost();
+    const serverId = requestedServer ?? DEFAULT_SERVER_ID;
+    const hostId = scope(selectedHost, serverId);
+    const server =
+      serverId === DEFAULT_SERVER_ID ? undefined : { url: serverId };
+    if (requestedHost !== selectedHost)
       return c.text("Mattermost host changed. Reopen this attachment.", 409);
     const controller = new AbortController();
     const signal = AbortSignal.any([
@@ -85,7 +99,9 @@ export function registerAttachmentRoute(
             mime_type: saved.mime,
             size: saved.size,
           }
-        : fileSchema.parse(await remote.prepare(hostId, fileId!, signal));
+        : fileSchema.parse(
+            await remote.prepare(hostId, fileId!, signal, server),
+          );
       if (metadata.id !== fileId)
         throw new Error("Attachment identity mismatch.");
       const size = metadata.size ?? 0;
@@ -195,8 +211,16 @@ export function registerAttachmentRoute(
           try {
             const length = Math.min(1024 * 1024, range.end - offset + 1);
             const bytes = Buffer.from(
-              (await remote.chunk(hostId, fileId!, offset, length, signal))
-                .base64,
+              (
+                await remote.chunk(
+                  hostId,
+                  fileId!,
+                  offset,
+                  length,
+                  signal,
+                  server,
+                )
+              ).base64,
               "base64",
             );
             if (!bytes.length || bytes.length > length)

@@ -17,6 +17,7 @@ import type {
   ThreadContext,
   ReadResult,
   StarredConversation,
+  ServerInfo,
 } from "./contract";
 import {
   groupConversations,
@@ -131,6 +132,50 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
     navigate = useBbNavigate();
   const { values } = useSettings();
   const serverUrl = String(values?.serverUrl ?? "").replace(/\/$/, "");
+  const [servers, setServers] = useState<ServerInfo[]>([]);
+  const [serverChoice, setServerChoice] = useState<string | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    let cancelled = false;
+    rpc
+      .call("servers")
+      .then((next) => {
+        if (cancelled) return;
+        setServers(next);
+        let stored: string | null = null;
+        try {
+          stored = localStorage.getItem("mattermost.server");
+        } catch {}
+        setServerChoice(
+          next.some((s) => s.id === stored) ? stored! : next[0]?.id,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setServers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rpc]);
+  // Missing or unknown selection falls back to the first configured server.
+  const selectedServer =
+    servers.find((s) => s.id === serverChoice)?.id ?? servers[0]?.id;
+  const selectServer = (id: string) => {
+    try {
+      localStorage.setItem("mattermost.server", id);
+    } catch {}
+    setServerChoice(id);
+    setSelection(null);
+    setTrail([]);
+    setFilter("");
+  };
+  const serverList = servers.length > 1 ? servers : [];
+  const serverUrlFor = (id?: string) => {
+    const url =
+      servers.find((s) => s.id === (id ?? selectedServer))?.url ?? serverUrl;
+    return url.replace(/\/$/, "");
+  };
   const [channelSort, setChannelSort] = useState<ChannelSort>(() => {
     try {
       const saved = localStorage.getItem("mattermost:channel-sort");
@@ -173,6 +218,7 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
   const [query, setQuery] = useState(initial.query);
   const [search, setSearch] = useState(initial.search);
   const [context, setContext] = useState<ThreadContext | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<Selection | null>(null);
   const [contextError, setContextError] = useState("");
   const [notice, setNotice] = useState("");
   const [linking, setLinking] = useState(false);
@@ -180,7 +226,7 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
   const [starsError, setStarsError] = useState("");
   const [starring, setStarring] = useState<string | null>(null);
   const fetchStars = useCallback(() => {
-    rpc.call("stars").then(
+    rpc.call("stars", selectedServer ? { server: selectedServer } : null).then(
       (next) => {
         setStars(next);
         setStarsError("");
@@ -192,11 +238,24 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
             : "Could not load starred conversations.",
         ),
     );
-  }, [rpc]);
+  }, [rpc, selectedServer]);
   useEffect(fetchStars, [fetchStars]);
   useRealtime("stars-updated", fetchStars);
   useRealtime("reset", () => {
     setStars([]);
+    rpc
+      .call("servers")
+      .then((next) => {
+        setServers(next);
+        let stored: string | null = null;
+        try {
+          stored = localStorage.getItem("mattermost.server");
+        } catch {}
+        setServerChoice(
+          next.some((s) => s.id === stored) ? stored! : next[0]?.id,
+        );
+      })
+      .catch(() => setServers([]));
     fetchStars();
   });
   const changeStar = async (
@@ -212,6 +271,7 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
           conversationId: id,
           title: title.slice(0, 180) || "Conversation",
           action,
+          ...(selectedServer ? { server: selectedServer } : {}),
         }),
       );
       setStarsError("");
@@ -269,7 +329,12 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
           : view === "unread"
             ? { kind: "unread" }
             : { kind: "mentions", since };
-  const { result: newResult, pending, error, refresh } = useMattermost(request);
+  const {
+    result: newResult,
+    pending,
+    error,
+    refresh,
+  } = useMattermost(request, selectedServer);
   if (newResult && selection?.kind === "thread")
     previousThread.current = { target: selection.target, result: newResult };
   const result =
@@ -339,6 +404,13 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
     setFilter("");
     setNotice("");
   };
+  // Links from another server switch the server first; open once it is set.
+  useEffect(() => {
+    if (!pendingOpen) return;
+    const next = pendingOpen;
+    setPendingOpen(null);
+    open(next);
+  }, [pendingOpen]);
   const choose = (next: View) => {
     restoreScroll.current = 0;
     setThreadLimit(100);
@@ -375,6 +447,7 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
         conversationId,
         title: title.slice(0, 180),
         remove,
+        ...(selectedServer ? { server: selectedServer } : {}),
       });
       setContext((previous) => (previous ? { ...previous, links } : previous));
       setNotice(
@@ -479,6 +552,25 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
             Refresh
           </Button>
         </div>
+        {serverList.length > 1 ? (
+          <div
+            className="flex flex-wrap gap-1 rounded-md border border-border p-1"
+            role="group"
+            aria-label="Mattermost server"
+          >
+            {serverList.map((s) => (
+              <Button
+                key={s.id}
+                size="sm"
+                variant={selectedServer === s.id ? "secondary" : "ghost"}
+                aria-pressed={selectedServer === s.id}
+                onClick={() => selectServer(s.id)}
+              >
+                {s.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-1" aria-label="Mattermost views">
           {(
             [
@@ -548,15 +640,30 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
                   >
                     <button
                       className="min-w-0 cursor-pointer break-words text-left text-sm underline decoration-border underline-offset-4"
-                      onClick={() =>
-                        open({
-                          kind: "thread",
-                          target: l.conversationId,
-                          title: l.title,
-                        })
-                      }
+                      onClick={() => {
+                        if (l.server && l.server !== selectedServer) {
+                          selectServer(l.server);
+                          setPendingOpen({
+                            kind: "thread",
+                            target: l.conversationId,
+                            title: l.title,
+                          });
+                        } else {
+                          open({
+                            kind: "thread",
+                            target: l.conversationId,
+                            title: l.title,
+                          });
+                        }
+                      }}
                     >
                       {l.title}
+                      {l.server && l.server !== selectedServer ? (
+                        <span className="ml-2 rounded bg-muted px-1 text-xs text-muted-foreground">
+                          {servers.find((s) => s.id === l.server)?.label ??
+                            l.server}
+                        </span>
+                      ) : null}
                     </button>
                     <Button
                       size="sm"
@@ -1046,7 +1153,10 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
                 {!thread && post.is_reply && post.root ? (
                   <blockquote className="border-l-2 border-border pl-2 text-xs text-muted-foreground">
                     In reply to {post.root.author}:{" "}
-                    <MessageBody content={post.root.message} />
+                    <MessageBody
+                      content={post.root.message}
+                      server={selectedServer}
+                    />
                   </blockquote>
                 ) : null}
                 <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
@@ -1069,6 +1179,7 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
                     (post.files?.length ? "" : "(Attachment or system message)")
                   }
                   files={post.files}
+                  server={selectedServer}
                 />
                 {group ? (
                   <div className="space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
@@ -1082,13 +1193,19 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
                         Latest · {group.latest.author}:{" "}
                         <MessageBody
                           content={group.latest.message.slice(0, 220)}
+                          server={selectedServer}
                         />
                       </blockquote>
                     ) : null}
                   </div>
                 ) : null}
                 {post.files?.length ? (
-                  <AttachmentList files={post.files} postId={post.id} />
+                  <AttachmentList
+                    files={post.files}
+                    postId={post.id}
+                    server={selectedServer}
+                    serverUrl={serverUrlFor()}
+                  />
                 ) : post.file_count ? (
                   <p className="text-xs text-muted-foreground">
                     {post.file_count} attachment(s). Refresh to load file
@@ -1123,10 +1240,10 @@ function MattermostPage({ threadId = null }: { threadId?: string | null }) {
                         : "Star"}
                     </Button>
                   ) : null}
-                  {serverUrl && post.id ? (
+                  {serverUrlFor() && post.id ? (
                     <UrlLink
                       className="px-2 text-xs underline"
-                      href={serverUrl + "/_redirect/pl/" + post.id}
+                      href={serverUrlFor() + "/_redirect/pl/" + post.id}
                     >
                       Open in Mattermost
                     </UrlLink>

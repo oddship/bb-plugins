@@ -13,7 +13,7 @@ function renderSlot<Props extends object>(
 ) {
   return renderSdkSlot(registration, props, {
     ...options,
-    rpc: { stars: () => [], ...options?.rpc },
+    rpc: { stars: () => [], servers: () => [], ...options?.rpc },
   });
 }
 afterEach(() => {
@@ -35,7 +35,7 @@ test("sidebar opens a thread then unread channel using the channel ID", async ()
     { subPath: "" },
     {
       rpc: {
-        read: ({ kind }: any) => ({
+        read: ({ request: { kind } }: any) => ({
           fetchedAt: post.created_at,
           data:
             kind === "unread"
@@ -61,7 +61,9 @@ test("sidebar opens a thread then unread channel using the channel ID", async ()
   await slot.findByText("Channel history");
   expect(
     slot.inspection.rpcCalls.some(
-      (c) => c.method === "read" && (c.input as any).target === "c".repeat(26),
+      (c) =>
+        c.method === "read" &&
+        (c.input as any).request?.target === "c".repeat(26),
     ),
   ).toBe(true);
   slot.lifecycle.unmount();
@@ -181,7 +183,7 @@ test("refresh keeps loaded messages visible until the new response arrives", asy
     {
       settings: { hostId: "host-retain" },
       rpc: {
-        read: ({ refresh }: any) =>
+        read: ({ request: { refresh } }: any) =>
           refresh
             ? new Promise((resolve) => {
                 release = resolve;
@@ -225,13 +227,15 @@ test("search sends a bounded remote search only after submitting", async () => {
     target: { value: "in:work exits" },
   });
   expect(
-    slot.inspection.rpcCalls.some((c) => (c.input as any)?.kind === "search"),
+    slot.inspection.rpcCalls.some(
+      (c) => (c.input as any)?.request?.kind === "search",
+    ),
   ).toBe(false);
   fireEvent.submit(slot.getByLabelText("Search Mattermost").closest("form")!);
   await slot.findByText("Work update");
   expect(
     slot.inspection.rpcCalls.some(
-      (c) => (c.input as any)?.query === "in:work exits",
+      (c) => (c.input as any)?.request?.query === "in:work exits",
     ),
   ).toBe(true);
   slot.lifecycle.unmount();
@@ -247,7 +251,7 @@ test("late channel response does not overwrite a newer mentions view", async () 
     {
       settings: { hostId: "host-race" },
       rpc: {
-        read: ({ kind }: any) =>
+        read: ({ request: { kind } }: any) =>
           kind === "channels"
             ? new Promise((resolve) => {
                 release = resolve;
@@ -308,7 +312,7 @@ test("channel conversations collapse replies and preserve the channel filter on 
     {
       settings: { hostId: "host-grouping" },
       rpc: {
-        read: ({ kind }: any) => ({
+        read: ({ request: { kind } }: any) => ({
           fetchedAt: post.created_at,
           cache: "fresh",
           data:
@@ -367,7 +371,7 @@ test("opening a reply highlights it, separates the original and loads earlier re
     {
       settings: { hostId: "host-earlier" },
       rpc: {
-        read: ({ kind, limit }: any) =>
+        read: ({ request: { kind, limit } }: any) =>
           kind === "thread" && limit === 200
             ? new Promise((resolve) => {
                 release = resolve;
@@ -402,7 +406,9 @@ test("opening a reply highlights it, separates the original and loads earlier re
   });
   await slot.findByText("Earlier response");
   expect(
-    slot.inspection.rpcCalls.some((c) => (c.input as any)?.limit === 200),
+    slot.inspection.rpcCalls.some(
+      (c) => (c.input as any)?.request?.limit === 200,
+    ),
   ).toBe(true);
   slot.lifecycle.unmount();
 });
@@ -413,7 +419,7 @@ test("channel and DM sorting changes order locally and remembers the selection",
   const options = {
     settings: { hostId: "host-sort" },
     rpc: {
-      read: ({ kind }: any) => ({
+      read: ({ request: { kind } }: any) => ({
         fetchedAt: post.created_at,
         cache: "fresh",
         data:
@@ -511,8 +517,71 @@ test("starred conversations reopen from their own view, with pins and no unneces
   expect(
     reopened.inspection.rpcCalls.some(
       (call) =>
-        call.method === "read" && (call.input as any).target === post.thread_id,
+        call.method === "read" &&
+        (call.input as any).request?.target === post.thread_id,
     ),
   ).toBe(true);
   reopened.lifecycle.unmount();
+});
+
+test("two servers show a switcher and switching reloads reads for the chosen server", async () => {
+  localStorage.clear();
+  const app = await loadPluginApp(() => import("./app"));
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      settings: { hostId: "host-multi" },
+      rpc: {
+        servers: () => [
+          { id: "alg", label: "Algoritmika", url: "https://chat.alg.team" },
+          { id: "itech", label: "iTech", url: "https://chat.hrstalker.com" },
+        ],
+        read: ({ request: { kind } }: any) => ({
+          fetchedAt: post.created_at,
+          cache: "fresh",
+          data: kind === "unread" ? [] : [post],
+        }),
+      },
+    },
+  );
+  await slot.findByText("Work update");
+  expect(slot.getByRole("group", { name: "Mattermost server" })).toBeTruthy();
+  const itech = slot.getByRole("button", { name: "iTech" });
+  expect(itech.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(itech);
+  expect(itech.getAttribute("aria-pressed")).toBe("true");
+  await slot.findByText("Work update");
+  expect(
+    slot.inspection.rpcCalls.some(
+      (c) =>
+        c.method === "read" &&
+        (c.input as any).server === "itech" &&
+        (c.input as any).request?.kind === "mentions",
+    ),
+  ).toBe(true);
+  slot.lifecycle.unmount();
+});
+
+test("a single server renders no switcher", async () => {
+  localStorage.clear();
+  const app = await loadPluginApp(() => import("./app"));
+  const slot = renderSlot(
+    app.navPanels[0]!,
+    { subPath: "" },
+    {
+      settings: { hostId: "host-single" },
+      rpc: {
+        servers: () => [],
+        read: () => ({
+          fetchedAt: post.created_at,
+          cache: "fresh",
+          data: [post],
+        }),
+      },
+    },
+  );
+  await slot.findByText("Work update");
+  expect(slot.queryByRole("group", { name: "Mattermost server" })).toBeNull();
+  slot.lifecycle.unmount();
 });

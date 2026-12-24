@@ -23,7 +23,7 @@ Read work conversations beside your BB chat and bring useful context into your w
 ## Install
 
 ```sh
-bb plugin install git:https://github.com/oddship/bb-plugins.git@^0.4.0 --plugin mattermost --tag-prefix mattermost/
+bb plugin install git:https://github.com/oddship/bb-plugins.git@^0.5.0 --plugin mattermost --tag-prefix mattermost/
 ```
 
 ## Setup
@@ -39,6 +39,35 @@ Install [mattermost-cli](https://github.com/rhnvrm/mattermost-cli) on an enrolle
 Open the right panel in any thread and select Mattermost. The full page is also
 available in the left navigation or at /plugins/mattermost/inbox.
 Credentials remain in mm's existing credential store on the selected host.
+
+## Multiple servers
+
+One host can talk to several Mattermost servers. Add a `servers` setting with a
+JSON array; the first entry becomes the default server. An empty setting keeps
+the single-server behavior from `serverUrl`.
+
+    [{"id":"alg","label":"Algoritmika","url":"https://chat.alg.team"},
+     {"id":"itech","label":"iTech","url":"https://chat.hrstalker.com","configPath":"~/.config/mm/itech.json"}]
+
+- `id`: `/^[a-z0-9][a-z0-9-]{0,31}$/`, unique. `label`: optional, 1–40 chars, defaults to the id.
+- `url`: HTTP(S), no credentials, query or fragment.
+- `configPath`: optional, absolute or starting with `~/`.
+
+Log in with mm once per server, giving each its own config file:
+
+    MM_CONFIG_PATH=~/.config/mm/itech.json mm login --url https://chat.example.com
+
+Then point the plugin at the list:
+
+    bb plugin config mattermost set servers '[{"id":"alg","label":"Algoritmika","url":"https://chat.alg.team"},{"id":"itech","label":"iTech","url":"https://chat.hrstalker.com","configPath":"~/.config/mm/itech.json"}]'
+
+With more than one server the UI shows a server switcher at the top of the main
+view and the right panel; the selection is remembered locally. Agents and the
+CLI can pass `server <id>` (CLI: `--server <id>`, plus `bb mattermost servers`
+to list them). The host runs mm with `MATTERMOST_URL` set per server (and
+`MM_CONFIG_PATH` when configured), so mm — or a wrapper at `~/.local/bin/mm` —
+also receives the server URL. Per-server results are cached, starred and linked
+separately; single-server setups keep working unchanged.
 
 ## Caching and freshness
 
@@ -115,6 +144,8 @@ CLI output includes fetchedAt, cache, refreshing, data and any refreshError:
     bb mattermost search 'in:work order exits'
     bb mattermost context
     bb mattermost mentions --refresh
+    bb mattermost servers
+    bb mattermost mentions --server itech
 
 ## Development
 
